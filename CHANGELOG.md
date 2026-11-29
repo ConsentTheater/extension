@@ -5,6 +5,15 @@ All notable changes to the ConsentTheater extension are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-11-29
+
+### Changed
+
+- Updated the bundled catalogue to Playbill 0.11.0. Scans can now identify
+  more consent cookies from OneTrust, Usercentrics and WP Consent API, and
+  match all four AWS `AWSALBAPP-*` cookie shards instead of just `AWSALBAPP-0`.
+  The catalogue covers 4,351 cookie signatures and 6,896 domains.
+
 ## [0.10.0] — 2026-10-26
 
 ### Highlights
@@ -575,7 +584,8 @@ Initial public release.
 
 [0.9.0]: https://codeberg.org/ConsentTheater/extension/releases/tag/v0.9.0
 [0.10.0]: https://codeberg.org/ConsentTheater/extension/releases/tag/v0.10.0
-[Unreleased]: https://codeberg.org/ConsentTheater/extension/compare/v0.10.0...HEAD
+[0.11.0]: https://codeberg.org/ConsentTheater/extension/releases/tag/v0.11.0
+[Unreleased]: https://codeberg.org/ConsentTheater/extension/compare/v0.11.0...HEAD
 [0.8.0]: https://codeberg.org/ConsentTheater/extension/releases/tag/v0.8.0
 [0.7.0]: https://codeberg.org/ConsentTheater/extension/releases/tag/v0.7.0
 [0.6.0]: https://codeberg.org/ConsentTheater/extension/releases/tag/v0.6.0
