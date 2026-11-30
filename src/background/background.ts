@@ -280,78 +280,43 @@ async function clearAll(tabId: number): Promise<ClearAllResponse> {
   let cookiesCleared = 0;
   let storageCleared = false;
 
-  // STEP 1: Nuclear option — browsingData.remove with cookies:true clears ALL first-party cookies
   try {
     await bAPI.browsingData.remove(
       { origins: [origin] },
-      { cookies: true, localStorage: true, indexedDB: true, cacheStorage: true, serviceWorkers: true, cache: true }
+      { localStorage: true, indexedDB: true, cacheStorage: true, serviceWorkers: true, cache: true }
     );
     storageCleared = true;
   } catch (e) {
     console.warn('ConsentTheater: browsingData.remove failed', e);
   }
 
-  // STEP 2: Remove ALL cookies + partitioned cookies.
   try {
-    const allCookies = await bAPI.cookies.getAll({});
-
-    // Also get PARTITIONED cookies (CHIPS)
-    try {
-      const partitioned = await (bAPI.cookies.getAll as (details: unknown) => Promise<chrome.cookies.Cookie[]>)({
-        partitionKey: { topLevelSite: origin }
+    const stores = await bAPI.cookies.getAllCookieStores();
+    const store = stores.find(s => s.tabIds.includes(tabId));
+    if (!store) throw new Error('No cookie store for the selected tab');
+    const storeId = store.id;
+    const hostCookies = await bAPI.cookies.getAll({ storeId, domain: url.hostname });
+    const pageCookies = await bAPI.cookies.getAll({ storeId, url: tab.url });
+    const partitioned = await bAPI.cookies.getAll({ storeId, partitionKey: { topLevelSite: origin } }).catch(() => []);
+    const cookies = [
+      ...hostCookies.filter(c => !c.partitionKey && c.domain.replace(/^\./, '') === url.hostname),
+      ...pageCookies.filter(c => !c.partitionKey && !c.hostOnly && url.hostname.endsWith('.' + c.domain.replace(/^\./, ''))),
+      ...partitioned.filter(c => c.partitionKey?.topLevelSite)
+    ];
+    for (const c of cookies) {
+      const host = c.partitionKey ? c.domain.replace(/^\./, '') : url.hostname;
+      const result = await bAPI.cookies.remove({
+        url: `${c.secure ? 'https' : 'http'}://${host}${c.path}`, name: c.name, storeId, partitionKey: c.partitionKey
       });
-      if (Array.isArray(partitioned)) {
-        const seen = new Set(allCookies.map((c: chrome.cookies.Cookie) => `${c.name}|${c.domain}|${c.path}`));
-        for (const c of partitioned) {
-          const key = `${c.name}|${c.domain}|${c.path}`;
-          if (!seen.has(key)) { seen.add(key); allCookies.push(c); }
-        }
-      }
-    } catch { /* partitionKey not supported */ }
-
-    for (const c of allCookies) {
-      const cookieDomain = c.domain.replace(/^\./, '');
-      // Use the cookie's own secure flag — wrong protocol = silent no-op
-      const protocol = c.secure ? 'https' : 'http';
-      const removeUrl = `${protocol}://${cookieDomain}${c.path}`;
-
-      const removeParams: { url: string; name: string; storeId?: string; partitionKey?: { topLevelSite: string } } = {
-        url: removeUrl,
-        name: c.name,
-        storeId: c.storeId
-      };
-
-      // Handle partitioned cookies (Chrome 119+ CHIPS)
-      if ((c as chrome.cookies.Cookie & { partitionKey?: { topLevelSite: string } }).partitionKey) {
-        removeParams.partitionKey = (c as chrome.cookies.Cookie & { partitionKey?: { topLevelSite: string } }).partitionKey;
-      }
-
-      const result = await bAPI.cookies.remove(removeParams);
-      if (result) {
-        cookiesCleared++;
-      } else {
-        // If secure-based protocol failed, try the other one
-        const fallbackProto = c.secure ? 'http' : 'https';
-        const fallbackResult = await bAPI.cookies.remove({
-          ...removeParams,
-          url: `${fallbackProto}://${cookieDomain}${c.path}`
-        });
-        if (fallbackResult) cookiesCleared++;
-      }
+      if (result) cookiesCleared++;
     }
   } catch (e) {
     console.warn('ConsentTheater: individual cookie clear error', e);
   }
 
-  // STEP 3: Content script clears localStorage, sessionStorage, and JS-accessible cookies
   try {
-    await new Promise<void>((resolve) => {
-      bAPI.tabs.sendMessage(tabId, { type: 'clearAllStorage' }, () => {
-        void bAPI.runtime.lastError;
-        resolve();
-      });
-    });
-    storageCleared = true;
+    const response = await bAPI.tabs.sendMessage(tabId, { type: 'clearAllStorage', origin }, { frameId: 0 });
+    storageCleared ||= response?.ok === true;
   } catch { /* content script may not be loaded */ }
 
   // Notify sidebar
