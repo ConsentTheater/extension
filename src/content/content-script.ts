@@ -317,7 +317,7 @@ function readStorage(storage: Storage): StorageEntry[] {
   return entries;
 }
 
-api.runtime.onMessage.addListener((message: { type: string }, _sender, sendResponse) => {
+api.runtime.onMessage.addListener((message: { type: string; origin?: string }, _sender, sendResponse) => {
   // Sidebar / background only ever talk to the top frame for storage operations.
   // Subframes ignore these — otherwise we'd return iframe storage as "the page's"
   // and clear iframe storage during a scan reset.
@@ -348,22 +348,11 @@ api.runtime.onMessage.addListener((message: { type: string }, _sender, sendRespo
     return;
   }
 
-  if (message.type === 'clearAllStorage') {
+  if (message.type === 'clearAllStorage' && message.origin === location.origin) {
     let cleared = false;
     try { window.localStorage.clear(); cleared = true; } catch { /* blocked */ }
     try { window.sessionStorage.clear(); cleared = true; } catch { /* blocked */ }
-    // Also clear document.cookie (JS-accessible cookies)
-    try {
-      const cookies = document.cookie.split(';');
-      for (const cookie of cookies) {
-        const name = cookie.split('=')[0]?.trim();
-        if (name) {
-          document.cookie = `${name}=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/`;
-          document.cookie = `${name}=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/;domain=${window.location.hostname}`;
-          document.cookie = `${name}=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/;domain=.${window.location.hostname}`;
-        }
-      }
-    } catch { /* blocked */ }
+
     sendResponse({ ok: cleared });
     return;
   }

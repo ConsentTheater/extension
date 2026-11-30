@@ -1,0 +1,52 @@
+import { afterEach, expect, it, vi } from 'vitest';
+
+const origin = 'https://shop.example.test';
+const host = 'shop.example.test';
+const other = 'other.test';
+const topLevelSite = 'https://example.test';
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('clears the selected site without touching other sites, partitions or stores', async () => {
+  const cookie = (domain: string, path = '/', site?: string, storeId = '1') => ({
+    domain, path, storeId, name: 'session', secure: true, hostOnly: !domain.startsWith('.'),
+    partitionKey: site ? { topLevelSite: site, hasCrossSiteAncestor: true } : undefined
+  });
+  const keep = [cookie(other), cookie('child.' + host), cookie(host, '/', 'https://' + other),
+    cookie('widget.test'), cookie('widget.test', '/', 'https://' + other), cookie(host, '/', undefined, '0')];
+  const jar = [cookie(host, '/account'), cookie('.example.test'), cookie('widget.test', '/', topLevelSite), ...keep];
+  const matches = (c: typeof jar[number], url: URL) =>
+    (c.domain === url.hostname || (!c.hostOnly && url.hostname.endsWith(c.domain))) && url.pathname.startsWith(c.path);
+  const event = { addListener: vi.fn() };
+  const onMessage = { addListener: vi.fn() };
+  const removeData = vi.fn();
+  vi.stubGlobal('chrome', {
+    tabs: { get: async () => ({ url: origin }), onRemoved: event, onUpdated: event,
+      sendMessage: async (_id: number, _msg: unknown, options: unknown) => {
+        if (typeof options === 'function') options({ ok: true });
+        return { ok: true };
+      } },
+    runtime: { onMessage, sendMessage: async () => {} },
+    webRequest: { onBeforeRequest: event, onSendHeaders: event, onHeadersReceived: event,
+      onResponseStarted: event, onCompleted: event, onErrorOccurred: event },
+    browsingData: { remove: removeData },
+    cookies: {
+      onChanged: event, getAllCookieStores: async () => [{ id: '0', tabIds: [8] }, { id: '1', tabIds: [7] }],
+      getAll: async ({ url, domain, partitionKey, storeId = '0' }: chrome.cookies.GetAllDetails) =>
+        jar.filter(c => c.storeId === storeId && (!url || matches(c, new URL(url))) &&
+          (!domain || c.domain === domain || c.domain.endsWith('.' + domain)) &&
+          c.partitionKey?.topLevelSite === (partitionKey?.topLevelSite === origin ? topLevelSite : partitionKey?.topLevelSite)),
+      remove: async ({ url, name, storeId, partitionKey }: chrome.cookies.CookieDetails) => {
+        const i = jar.findIndex(c => matches(c, new URL(url)) && c.name === name && c.storeId === storeId &&
+          c.partitionKey?.topLevelSite === partitionKey?.topLevelSite &&
+          c.partitionKey?.hasCrossSiteAncestor === partitionKey?.hasCrossSiteAncestor);
+        return i < 0 ? null : jar.splice(i, 1)[0];
+      }
+    }
+  });
+  await import('../src/background/background');
+  const result = await new Promise(resolve => onMessage.addListener.mock.calls[0][0]({ type: 'clearAll', tabId: 7 }, {}, resolve));
+  expect(jar).toEqual(keep);
+  expect(result).toMatchObject({ ok: true, cookiesCleared: 3 });
+  expect(removeData).toHaveBeenCalledWith({ origins: [origin] }, expect.not.objectContaining({ cookies: true }));
+});
