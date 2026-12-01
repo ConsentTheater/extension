@@ -8,7 +8,7 @@ on:
 
 jobs:
   check:
-    runs-on: codeberg-small
+    runs-on: kraken-ct
     container:
       image: node:24
     steps:
