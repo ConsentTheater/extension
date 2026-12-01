@@ -9,7 +9,7 @@ import { useLiveCookies } from '@/ui/hooks/useLiveCookies';
 import { useSettings } from '@/ui/hooks/useSettings';
 import { sanitizeHarLog } from '@/background/har-recorder';
 import { browserAPI } from '@/lib/browser-api';
-import type { LiveCookie, LiveTracker, StorageEntry } from '@/ui/types/messages';
+import type { LiveCookie, LiveTracker, StorageEntry, TestResponse } from '@/ui/types/messages';
 import type { HarLog } from '@/lib/har-types';
 import type { ConsentBurden } from '@/lib/tracker-matcher';
 import { detectSuspiciousPattern, scanJsonValue, prettyJsonValue } from '@/lib/pattern-detector';
@@ -88,7 +88,7 @@ export function LiveView({ onSettingsOpen, url: pageUrl, supported }: { onSettin
         <div className="h-6 w-6 animate-spin rounded-full border-2 border-muted border-t-foreground" />
         <p className="text-sm font-medium">{testing ? 'Running test...' : 'Loading...'}</p>
         <p className="text-xs text-muted-foreground">
-          {testing ? 'Cookies cleared, page reloading. Waiting for trackers.' : 'Reading cookies and storage.'}
+          {testing ? 'Preparing the page and recording network traffic.' : 'Reading cookies and storage.'}
         </p>
       </div>
     );
@@ -136,15 +136,8 @@ export function LiveView({ onSettingsOpen, url: pageUrl, supported }: { onSettin
       const [tab] = await browserAPI.tabs.query({ active: true, currentWindow: true });
       if (!tab?.id) { setTesting(false); return; }
 
-      // Run the full background scan pipeline — clears storage + reloads + captures
-      // pre-consent requests + cookies via webRequest into the HAR recorder, and
-      // finalises a Report after SCAN_WINDOW_MS or the user's consent click.
-      await new Promise<void>((resolve) => {
-        browserAPI.runtime.sendMessage({ type: 'runTest', tabId: tab.id }, () => {
-          void browserAPI.runtime.lastError;
-          resolve();
-        });
-      });
+      const result: TestResponse | undefined = await browserAPI.runtime.sendMessage({ type: 'runTest', tabId: tab.id });
+      if (!result?.ok) throw new Error(result?.error || 'The scan could not start.');
 
       // Refresh the live cookie/tracker lists periodically while the scan window
       // is open. After the scan window expires, drop the spinner — the export
@@ -154,9 +147,11 @@ export function LiveView({ onSettingsOpen, url: pageUrl, supported }: { onSettin
       setTimeout(() => {
         refresh();
         setTesting(false);
+        if (result.cleanupWarning) showToast('warning', result.cleanupWarning);
       }, 6500);
-    } catch {
+    } catch (e) {
       setTesting(false);
+      showToast('warning', e instanceof Error ? e.message : 'The scan could not start.');
     }
   };
 

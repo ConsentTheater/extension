@@ -89,6 +89,8 @@ export function PrintReport({ report }: { report: Report }) {
           </Section>
         )}
 
+        {report.cleanupWarning && <p className="mb-4 text-sm font-medium">{t.cleanupWarning}</p>}
+
         <Section title={t.summary} compact>
           {report.mode === 'scan' ? (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

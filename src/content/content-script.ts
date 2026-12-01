@@ -357,9 +357,10 @@ api.runtime.onMessage.addListener((message: { type: string; origin?: string }, _
     return;
   }
 
-  if (message.type === 'clearSessionStorage') {
-    try { window.sessionStorage.clear(); } catch { /* blocked */ }
-    sendResponse({ ok: true });
-    return;
+  if (message.type === 'clearSessionStorage' && message.origin === location.origin) {
+    try {
+      window.sessionStorage.clear();
+      sendResponse({ ok: window.sessionStorage.length === 0 });
+    } catch { sendResponse({ ok: false }); }
   }
 });

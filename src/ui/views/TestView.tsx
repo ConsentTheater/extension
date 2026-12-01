@@ -198,6 +198,7 @@ function ReportView({ report, onRetest, url, monitoring }: { report: Report; onR
             </div>
           )}
           <Stats report={report} />
+          {report.cleanupWarning && <Alert><AlertDescription>{report.cleanupWarning}</AlertDescription></Alert>}
           <BannerCard report={report} />
           <ObservedSection title="Cookies set before consent" items={preCookies} kind="cookie" />
           <ObservedSection title="Requests fired before consent" items={preRequests} kind="request" />
@@ -304,6 +305,7 @@ function formatReport(report: Report, url: string): string {
     'ConsentTheater scan report',
     'URL:       ' + url,
     'Generated: ' + new Date().toISOString(),
+    ...(report.cleanupWarning ? [report.cleanupWarning] : []),
     '',
     'Summary:',
     `  Cookies before consent:   ${report.stats.preConsentCookies}`,
