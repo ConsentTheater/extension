@@ -637,7 +637,7 @@ async function handleMessage(
     case 'getReport':
       return getReport(message.tabId);
     case 'getHar':
-      return getHar(message.tabId);
+      return getHar(message.tabId, message.origin);
     case 'getState': {
       const s = tabStates.get(message.tabId);
       return {
@@ -718,7 +718,7 @@ async function finalizeTest(tabId: number): Promise<void> {
   state.phase = 'reporting';
   state.report = buildReport(state);
   state.lastReportItemCount = state.cookies.length + state.requests.length;
-  await cacheHar(tabId, buildHar(state.har, harMeta()));
+  await cacheHar(tabId, state);
 
   await updateBadgeFromReport(tabId, state.report);
   pushToSidebar({ type: 'reportReady', tabId });
@@ -843,6 +843,7 @@ async function buildLiveReport(tabId: number): Promise<Report> {
 }
 
 interface HarResponse { har: HarLog | null; error?: string }
+interface CachedHar { origin: string | null; har: HarLog }
 
 // MV3 kills the idle service worker (~30s), wiping `tabStates` — the scan's
 // HAR included. Keep the finished log in storage.session (memory-only, dies
@@ -853,15 +854,17 @@ function harCacheKey(tabId: number): string {
   return `${HAR_CACHE_PREFIX}${tabId}`;
 }
 
-async function cacheHar(tabId: number, har: HarLog): Promise<void> {
-  try { await bAPI.storage.session.set({ [harCacheKey(tabId)]: har }); } catch { /* quota — memory copy still live */ }
+async function cacheHar(tabId: number, state: TabState): Promise<CachedHar> {
+  const capture = { origin: state.origin, har: buildHar(state.har, harMeta()) };
+  try { await bAPI.storage.session.set({ [harCacheKey(tabId)]: capture }); } catch { /* quota — memory copy still live */ }
+  return capture;
 }
 
-async function readCachedHar(tabId: number): Promise<HarLog | null> {
+async function readCachedHar(tabId: number): Promise<CachedHar | null> {
   try {
     const key = harCacheKey(tabId);
     const res = await bAPI.storage.session.get(key);
-    return (res as Record<string, HarLog | undefined>)[key] ?? null;
+    return (res as Record<string, CachedHar | undefined>)[key] ?? null;
   } catch { return null; }
 }
 
@@ -875,16 +878,15 @@ function harMeta(): { extensionVersion: string; browserName: string; browserVers
   return { extensionVersion: __EXTENSION_VERSION__, browserName, browserVersion: ua, playbillVersion: __PLAYBILL_VERSION__ };
 }
 
-async function getHar(tabId: number): Promise<HarResponse> {
+async function getHar(tabId: number, origin: string): Promise<HarResponse> {
   const state = tabStates.get(tabId);
-  if (!state || (state.har.entries.length === 0 && state.har.pending.size === 0)) {
-    const cached = await readCachedHar(tabId);
-    if (cached) return { har: cached };
-    return { har: null, error: state ? 'No requests captured yet — start a scan first' : 'No scan state for this tab' };
+  const capture = state && (state.har.entries.length || state.har.pending.size)
+    ? await cacheHar(tabId, state) : await readCachedHar(tabId);
+  if (capture?.har && capture.origin && capture.origin === origin) {
+    const { url } = await bAPI.tabs.get(tabId);
+    if (url && /^https?:/i.test(url) && new URL(url).origin === origin) return { har: capture.har };
   }
-  const har = buildHar(state.har, harMeta());
-  await cacheHar(tabId, har);
-  return { har };
+  return { har: null, error: 'No HAR for the selected site. Start a new Test scan.' };
 }
 
 function buildReport(state: TabState): Report {
