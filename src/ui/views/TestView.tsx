@@ -154,9 +154,10 @@ function ReportView({ report, onRetest, url, monitoring }: { report: Report; onR
   const onExportHar = async () => {
     try {
       const [tab] = await browserAPI.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) return;
+      if (!tab?.id || !tab.url) return;
+      const { origin, hostname } = new URL(tab.url);
       const res = await new Promise<{ har?: HarLog; error?: string }>((resolve) => {
-        browserAPI.runtime.sendMessage({ type: 'getHar', tabId: tab.id }, (r) => {
+        browserAPI.runtime.sendMessage({ type: 'getHar', tabId: tab.id, origin }, (r) => {
           void browserAPI.runtime.lastError;
           resolve(r || {});
         });
@@ -170,11 +171,10 @@ function ReportView({ report, onRetest, url, monitoring }: { report: Report; onR
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      let host = 'scan';
-      try { if (tab.url) host = new URL(tab.url).hostname; } catch { /* ignore */ }
+
       const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       a.href = url;
-      a.download = `consenttheater-${host}-${ts}.har`;
+      a.download = `consenttheater-${hostname}-${ts}.har`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
