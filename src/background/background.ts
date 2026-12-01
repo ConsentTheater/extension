@@ -54,10 +54,12 @@ function pushToSidebar(message: Record<string, unknown>): void {
 }
 
 const SCAN_WINDOW_MS = 6000;
+const CLEANUP_WARNING = 'Some site data may remain. Do not treat this scan as a first visit.';
 const MONITOR_UPDATE_DEBOUNCE_MS = 1500;
 
 interface TabState {
   phase: TestPhase;
+  cleanupWarning?: string;
   scanStartedAt: number;
   consentResolvedAt: number;
   consentAction: ConsentAction | null;
@@ -686,28 +688,41 @@ async function startTest(tabId: number): Promise<TestResponse> {
   if (prev?.updateTimer) clearTimeout(prev.updateTimer);
 
   const state = newTabState();
-  state.phase = 'testing';
-  state.scanStartedAt = Date.now();
   state.origin = url.origin;
   state.hostname = url.hostname;
-  startPage(state.har, url.hostname);
   tabStates.set(tabId, state);
   clearCachedHar(tabId);
 
   await setBadge(tabId, '...', '#6b7280');
 
-  // Clear cookies + storage
   try {
     await bAPI.browsingData.remove({ origins: [url.origin] }, {
       cookies: true, localStorage: true, indexedDB: true,
       cacheStorage: true, serviceWorkers: true, cache: true
     });
-  } catch { /* partial */ }
+  } catch { state.cleanupWarning = CLEANUP_WARNING; }
+  try {
+    const reply = await bAPI.tabs.sendMessage(tabId, { type: 'clearSessionStorage', origin: url.origin }, { frameId: 0 });
+    if (reply?.ok !== true) state.cleanupWarning = CLEANUP_WARNING;
+  } catch { state.cleanupWarning = CLEANUP_WARNING; }
 
-  await bAPI.tabs.reload(tabId, { bypassCache: true });
+  const current = await bAPI.tabs.get(tabId);
+  if (tabStates.get(tabId) !== state || state.origin !== url.origin || !current.url || new URL(current.url).origin !== url.origin) {
+    return { error: 'The selected page changed. Start a new Test scan.' };
+  }
+  state.phase = 'testing';
+  state.scanStartedAt = Date.now();
+  startPage(state.har, url.hostname);
+  try {
+    await bAPI.tabs.reload(tabId, { bypassCache: true });
+  } catch {
+    state.phase = 'idle';
+    if (tabStates.get(tabId) === state) await setBadge(tabId, '', '#6b7280');
+    return { error: 'The page could not be reloaded. Start a new Test scan.' };
+  }
 
   state.scanTimer = setTimeout(() => void finalizeTest(tabId), SCAN_WINDOW_MS);
-  return { ok: true, scanWindowMs: SCAN_WINDOW_MS };
+  return { ok: true, scanWindowMs: SCAN_WINDOW_MS, cleanupWarning: state.cleanupWarning };
 }
 
 async function finalizeTest(tabId: number): Promise<void> {
@@ -856,6 +871,7 @@ function harCacheKey(tabId: number): string {
 
 async function cacheHar(tabId: number, state: TabState): Promise<CachedHar> {
   const capture = { origin: state.origin, har: buildHar(state.har, harMeta()) };
+  if (state.cleanupWarning) capture.har.log.comment = state.cleanupWarning;
   try { await bAPI.storage.session.set({ [harCacheKey(tabId)]: capture }); } catch { /* quota — memory copy still live */ }
   return capture;
 }
@@ -908,6 +924,7 @@ function buildReport(state: TabState): Report {
 
   return {
     mode: 'scan',
+    cleanupWarning: state.cleanupWarning,
     stats: {
       preConsentCookies: preCookies.length,
       preConsentRequests: preReqs.length,
@@ -967,6 +984,7 @@ async function updateBadgeFromReport(tabId: number, report: Report | null): Prom
   if (!report) return setBadge(tabId, '', '#6b7280');
   const preConsent = report.stats.preConsentCookies + report.stats.preConsentRequests;
   if (preConsent === 0) {
+    if (report.cleanupWarning) return setBadge(tabId, '!', '#b45309');
     await setBadge(tabId, '✓', '#16a34a');
     return;
   }

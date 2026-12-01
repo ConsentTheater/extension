@@ -11,6 +11,7 @@
 export interface HarLog {
   log: {
     version: '1.2';
+    comment?: string;
     creator: HarCreator;
     browser?: HarCreator;
     pages: HarPage[];

@@ -18,6 +18,7 @@ export interface ReportStrings {
   localTime: string;
   liveSnapshot: string;
   liveSnapshotBody: string;
+  cleanupWarning: string;
   summary: string;
   cookiesBeforeConsent: string;
   requestsBeforeConsent: string;
@@ -85,6 +86,7 @@ export const reportStrings: Record<ReportLang, ReportStrings> = {
     liveSnapshot: 'Live snapshot',
     liveSnapshotBody: '<strong>This is a live snapshot, not a Test scan.</strong> ConsentTheater built this report from the cookies and tracker hosts visible in the page right now — it has no before/after-consent split because no clear-and-reload Test was run. Click <em>Test</em> in the sidebar to capture the timeline-based report (with pre-consent vs post-consent split and a matching HAR network trace).',
     summary: 'Summary',
+    cleanupWarning: 'Some site data may remain. Do not treat this scan as a first visit.',
     cookiesBeforeConsent: 'Cookies before consent',
     requestsBeforeConsent: 'Requests before consent',
     dataLeakRequests: 'Data-leak requests',
@@ -149,6 +151,7 @@ export const reportStrings: Record<ReportLang, ReportStrings> = {
     liveSnapshot: 'Instantánea en vivo',
     liveSnapshotBody: '<strong>Esta es una instantánea en vivo, no un escaneo de Test.</strong> ConsentTheater construyó este informe a partir de las cookies y hosts de rastreo visibles en la página ahora mismo — no tiene división antes/después del consentimiento porque no se ejecutó un Test de borrado-y-recarga. Haz clic en <em>Test</em> en la barra lateral para capturar el informe basado en la línea de tiempo (con división pre-consentimiento vs post-consentimiento y una traza de red HAR coincidente).',
     summary: 'Resumen',
+    cleanupWarning: 'Es posible que queden datos del sitio. No interpretes este análisis como una primera visita.',
     cookiesBeforeConsent: 'Cookies antes del consentimiento',
     requestsBeforeConsent: 'Solicitudes antes del consentimiento',
     dataLeakRequests: 'Solicitudes de fuga de datos',
@@ -213,6 +216,7 @@ export const reportStrings: Record<ReportLang, ReportStrings> = {
     liveSnapshot: 'Instantané en direct',
     liveSnapshotBody: '<strong>Ceci est un instantané en direct, pas une analyse Test.</strong> ConsentTheater a construit ce rapport à partir des cookies et hôtes de suivi visibles dans la page maintenant — il n\'a pas de division avant/après consentement car aucun Test d\'effacement-et-rechargement n\'a été effectué. Cliquez sur <em>Test</em> dans la barre latérale pour capturer le rapport basé sur la chronologie (avec division pré-consentement vs post-consentement et une trace réseau HAR correspondante).',
     summary: 'Résumé',
+    cleanupWarning: 'Certaines données du site peuvent subsister. Cette analyse ne permet pas de conclure à une première visite.',
     cookiesBeforeConsent: 'Cookies avant consentement',
     requestsBeforeConsent: 'Requêtes avant consentement',
     dataLeakRequests: 'Requêtes de fuite de données',
@@ -277,6 +281,7 @@ export const reportStrings: Record<ReportLang, ReportStrings> = {
     liveSnapshot: 'Live-Momentaufnahme',
     liveSnapshotBody: '<strong>Dies ist eine Live-Momentaufnahme, kein Test-Scan.</strong> ConsentTheater hat diesen Bericht aus den Cookies und Tracker-Hosts erstellt, die derzeit auf der Seite sichtbar sind — er hat keine Vor-/Nach-Einwilligung-Aufteilung, da kein Löschen-und-Neuladen-Test durchgeführt wurde. Klicken Sie auf <em>Test</em> in der Seitenleiste, um den zeitlinienbasierten Bericht zu erfassen (mit Vor-Einwilligung vs. Nach-Einwilligung-Aufteilung und einer passenden HAR-Netzwerkspur).',
     summary: 'Zusammenfassung',
+    cleanupWarning: 'Einige Website-Daten sind möglicherweise noch vorhanden. Dieser Scan gilt nicht als Erstbesuch.',
     cookiesBeforeConsent: 'Cookies vor Einwilligung',
     requestsBeforeConsent: 'Anfragen vor Einwilligung',
     dataLeakRequests: 'Datenleck-Anfragen',
@@ -341,6 +346,7 @@ export const reportStrings: Record<ReportLang, ReportStrings> = {
     liveSnapshot: 'Istantanea dal vivo',
     liveSnapshotBody: '<strong>Questa è un\'istantanea dal vivo, non una scansione Test.</strong> ConsentTheater ha costruito questo rapporto dai cookie e host di tracciamento visibili nella pagina ora — non ha divisione prima/dopo consenso perché non è stato eseguito un Test di cancella-e-ricarica. Fai clic su <em>Test</em> nella barra laterale per catturare il rapporto basato sulla timeline (con divisione pre-consenso vs post-consenso e una traccia di rete HAR corrispondente).',
     summary: 'Riepilogo',
+    cleanupWarning: 'Potrebbero essere rimasti dati del sito. Non considerare questa scansione come una prima visita.',
     cookiesBeforeConsent: 'Cookie prima del consenso',
     requestsBeforeConsent: 'Richieste prima del consenso',
     dataLeakRequests: 'Richieste di fug di dati',

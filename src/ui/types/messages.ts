@@ -125,6 +125,7 @@ export type ReportMode = 'scan' | 'live';
 
 export interface Report {
   mode: ReportMode;
+  cleanupWarning?: string;
   stats: {
     preConsentCookies: number;
     preConsentRequests: number;
@@ -159,6 +160,7 @@ export interface StateResponse {
 
 export interface TestResponse {
   ok?: boolean;
+  cleanupWarning?: string;
   scanWindowMs?: number;
   error?: string;
 }
