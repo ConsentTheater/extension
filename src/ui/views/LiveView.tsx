@@ -13,6 +13,7 @@ import type { LiveCookie, LiveTracker, StorageEntry, TestResponse } from '@/ui/t
 import type { HarLog } from '@/lib/har-types';
 import type { ConsentBurden } from '@/lib/tracker-matcher';
 import { detectSuspiciousPattern, scanJsonValue, prettyJsonValue } from '@/lib/pattern-detector';
+import { BURDEN_ORDER, groupByDomain, type DomainGroupData } from '@/ui/domain-groups';
 import { UrlBar } from '@/ui/components/scan/UrlBar';
 
 const TRACKER_CATEGORIES = new Set([
@@ -20,8 +21,6 @@ const TRACKER_CATEGORIES = new Set([
   'data_leak', 'social', 'session_recording', 'fingerprinting'
 ]);
 const CDN_CATEGORIES = new Set(['functional', 'security', 'consent']);
-
-const BURDEN_ORDER: Record<string, number> = { required_strict: 0, required: 1, contested: 2, minimal: 3 };
 
 function bucketTrackers(trackers: LiveTracker[]): { trackers: LiveTracker[]; cdn: LiveTracker[]; unknown: LiveTracker[] } {
   const out = { trackers: [] as LiveTracker[], cdn: [] as LiveTracker[], unknown: [] as LiveTracker[] };
@@ -435,48 +434,6 @@ export function LiveView({ onSettingsOpen, url: pageUrl, supported }: { onSettin
 }
 
 // --- Sub-components ---
-
-interface DomainGroupData {
-  domain: string;
-  cookies: LiveCookie[];
-  isThirdParty: boolean;
-  hasKnown: boolean;
-  worstBurden: string | null;
-}
-
-function groupByDomain(cookies: LiveCookie[]): DomainGroupData[] {
-  const map = new Map<string, LiveCookie[]>();
-  for (const c of cookies) {
-    const domain = c.domain.replace(/^\./, '');
-    if (!map.has(domain)) map.set(domain, []);
-    map.get(domain)!.push(c);
-  }
-
-  return Array.from(map.entries())
-    .map(([domain, cookies]) => {
-      const isThirdParty = cookies.some(c => c.isThirdParty);
-      const hasKnown = cookies.some(c => c.company);
-      const hasSuspected = cookies.some(c => c.suspicionLevel === 'high' || c.suspicionLevel === 'medium');
-
-      // If ANY cookie in the group is suspected, treat as `required` burden minimum.
-      let worstBurden = cookies.reduce<string | null>((worst, c) => {
-        if (!c.consent_burden) return worst;
-        if (!worst) return c.consent_burden;
-        return (BURDEN_ORDER[c.consent_burden] ?? 4) < (BURDEN_ORDER[worst] ?? 4) ? c.consent_burden : worst;
-      }, null);
-
-      if (hasSuspected && (!worstBurden || BURDEN_ORDER[worstBurden] > BURDEN_ORDER['required'])) {
-        worstBurden = 'required';
-      }
-
-      return { domain, cookies, isThirdParty, hasKnown, worstBurden };
-    })
-    .sort((a, b) => {
-      // Third-party first, then by burden, then alpha
-      if (a.isThirdParty !== b.isThirdParty) return a.isThirdParty ? -1 : 1;
-      return a.domain.localeCompare(b.domain);
-    });
-}
 
 function DomainGroup({ group, prettyValues }: { group: DomainGroupData; pageHostname?: string; prettyValues: boolean }) {
   const [expanded, setExpanded] = useState(group.isThirdParty);
