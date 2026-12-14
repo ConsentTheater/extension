@@ -215,25 +215,16 @@ export function LiveView({ tabId, onSettingsOpen, url: pageUrl, supported }: { t
   };
 
   const handleClearAll = async () => {
+    if (cookiesUnavailable || tabId === undefined) return;
     setClearing(true);
     try {
-      const [tab] = await browserAPI.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) { setClearing(false); return; }
-
-      await new Promise<void>((resolve) => {
-        browserAPI.runtime.sendMessage({ type: 'clearAll', tabId: tab.id }, () => {
-          void browserAPI.runtime.lastError;
-          resolve();
-        });
-      });
-
-      // Wait for deletion to propagate, then refresh
-      setTimeout(() => {
-        refresh();
-        setTimeout(() => { setClearing(false); refresh(); }, 800);
-      }, 500);
+      const result = await browserAPI.runtime.sendMessage({ type: 'clearAll', tabId });
+      if (!result?.ok) showToast('warning', 'Some cookies or site data may remain.');
     } catch {
+      showToast('warning', 'Could not confirm that site data was cleared.');
+    } finally {
       setClearing(false);
+      void refresh();
     }
   };
 
@@ -247,7 +238,7 @@ export function LiveView({ tabId, onSettingsOpen, url: pageUrl, supported }: { t
             <Flask size={14} />
             {testing ? 'Testing...' : 'Test'}
           </Button>
-          <Button variant="outline" size="sm" onClick={handleClearAll} disabled={clearing || testing} className="flex-1 h-8 text-xs">
+          <Button variant="outline" size="sm" onClick={handleClearAll} disabled={cookiesUnavailable || clearing || testing} className="flex-1 h-8 text-xs">
             <Trash size={14} />
             {clearing ? 'Clearing...' : 'Clear'}
           </Button>
@@ -318,7 +309,7 @@ export function LiveView({ tabId, onSettingsOpen, url: pageUrl, supported }: { t
             Cookies by domain
           </h3>
           {cookiesUnavailable ? (
-            <p role="status" className="text-xs text-muted-foreground">The browser couldn’t provide cookies for this tab.</p>
+            <p role="status" className="text-xs text-muted-foreground">Clear is disabled because the browser couldn’t provide cookies for this tab.</p>
           ) : domainGroups.length === 0 ? (
             <Card>
               <CardContent className="p-4 text-center">

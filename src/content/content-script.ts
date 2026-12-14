@@ -359,9 +359,9 @@ api.runtime.onMessage.addListener((message: { type: string; origin?: string }, _
   }
 
   if (message.type === 'clearAllStorage' && message.origin === location.origin) {
-    let cleared = false;
-    try { window.localStorage.clear(); cleared = true; } catch { /* blocked */ }
-    try { window.sessionStorage.clear(); cleared = true; } catch { /* blocked */ }
+    let cleared = true;
+    try { window.localStorage.clear(); } catch { cleared = false; }
+    try { window.sessionStorage.clear(); } catch { cleared = false; }
 
     sendResponse({ ok: cleared });
     return;

@@ -260,23 +260,12 @@ async function clearAll(tabId: number): Promise<ClearAllResponse> {
 
   let cookiesCleared = 0;
   let storageCleared = false;
-
-  try {
-    await bAPI.browsingData.remove(
-      { origins: [origin] },
-      { localStorage: true, indexedDB: true, cacheStorage: true, serviceWorkers: true, cache: true }
-    );
-    storageCleared = true;
-  } catch (e) {
-    console.warn('ConsentTheater: browsingData.remove failed', e);
-  }
-
   try {
     const storeId = await cookieStoreFor(tabId);
     if (storeId === undefined) throw new Error('No cookie store for the selected tab');
     const hostCookies = await bAPI.cookies.getAll({ storeId, domain: url.hostname });
     const pageCookies = await bAPI.cookies.getAll({ storeId, url: tab.url });
-    const partitioned = await bAPI.cookies.getAll({ storeId, partitionKey: { topLevelSite: origin } }).catch(() => []);
+    const partitioned = await bAPI.cookies.getAll({ storeId, partitionKey: { topLevelSite: origin } });
     const cookies = [
       ...hostCookies.filter(c => !c.partitionKey && c.domain.replace(/^\./, '') === url.hostname),
       ...pageCookies.filter(c => !c.partitionKey && !c.hostOnly && url.hostname.endsWith('.' + c.domain.replace(/^\./, ''))),
@@ -287,21 +276,20 @@ async function clearAll(tabId: number): Promise<ClearAllResponse> {
       const result = await bAPI.cookies.remove({
         url: `${c.secure ? 'https' : 'http'}://${host}${c.path}`, name: c.name, storeId, partitionKey: c.partitionKey
       });
-      if (result) cookiesCleared++;
+      if (!result) throw new Error('Cookie removal failed');
+      cookiesCleared++;
     }
-  } catch (e) {
-    console.warn('ConsentTheater: individual cookie clear error', e);
-  }
-
-  try {
+    await bAPI.browsingData.remove(
+      { origins: [origin] },
+      { localStorage: true, indexedDB: true, cacheStorage: true, serviceWorkers: true, cache: true }
+    );
     const response = await bAPI.tabs.sendMessage(tabId, { type: 'clearAllStorage', origin }, { frameId: 0 });
-    storageCleared ||= response?.ok === true;
-  } catch { /* content script may not be loaded */ }
-
-  // Notify sidebar
+    storageCleared = response?.ok === true;
+  } catch (e) {
+    console.warn('ConsentTheater: site cleanup incomplete', e);
+  }
   pushToSidebar({ type: 'cookiesChanged', tabId });
-
-  return { ok: true, cookiesCleared, storageCleared };
+  return { ok: storageCleared, cookiesCleared, storageCleared };
 }
 
 bAPI.webRequest.onBeforeRequest.addListener(

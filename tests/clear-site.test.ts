@@ -45,8 +45,16 @@ it('clears the selected site without touching other sites, partitions or stores'
     }
   });
   await import('../src/background/background');
-  const result = await new Promise(resolve => onMessage.addListener.mock.calls[0][0]({ type: 'clearAll', tabId: 7 }, {}, resolve));
+  const clear = () => new Promise(resolve => onMessage.addListener.mock.calls[0][0]({ type: 'clearAll', tabId: 7 }, {}, resolve));
+  const storage = vi.spyOn(chrome.tabs, 'sendMessage');
+  vi.spyOn(chrome.cookies, 'getAll').mockRejectedValueOnce(new Error('firstPartyDomain is required'));
+  expect(await clear()).toEqual({ ok: false, cookiesCleared: 0, storageCleared: false });
+  expect(removeData).not.toHaveBeenCalled();
+  expect(storage).not.toHaveBeenCalled();
+  const result = await clear();
   expect(jar).toEqual(keep);
-  expect(result).toMatchObject({ ok: true, cookiesCleared: 3 });
+  expect(result).toEqual({ ok: true, cookiesCleared: 3, storageCleared: true });
+  storage.mockRejectedValueOnce(new Error('Content script unavailable'));
+  expect(await clear()).toMatchObject({ ok: false, storageCleared: false });
   expect(removeData).toHaveBeenCalledWith({ origins: [origin] }, expect.not.objectContaining({ cookies: true }));
 });
