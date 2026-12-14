@@ -288,19 +288,25 @@ function tryDetect(): void {
   }
 }
 
-const observer = new MutationObserver(() => { if (!bannerReported) tryDetect(); });
-
 function start(): void {
   tryDetect();
+  const observer = new MutationObserver(() => { if (!bannerReported) tryDetect(); });
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: false });
   setTimeout(() => observer.disconnect(), 10000);
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', start, { once: true });
-} else {
-  start();
+async function startIfTesting(): Promise<void> {
+  try {
+    const reply = await api.runtime.sendMessage({ type: 'canObserveBanner' } satisfies ExtensionMessage);
+    if (reply?.ok !== true) return;
+  } catch { return; }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else {
+    start();
+  }
 }
+void startIfTesting();
 
 // --- Storage reading & clearing (requested by sidebar/background) --------
 
@@ -323,7 +329,7 @@ api.runtime.onMessage.addListener((message: { type: string; origin?: string }, _
   // and clear iframe storage during a scan reset.
   if (!isTopFrame) return;
 
-  if (message.type === 'getStorage') {
+  if (message.type === 'getResourceDomains' && message.origin === location.origin) {
     // Also collect all resource domains from Performance API — this is how we know
     // which third-party domains the page contacted, even if webRequest missed them.
     const resourceDomains: string[] = [];
@@ -332,18 +338,22 @@ api.runtime.onMessage.addListener((message: { type: string; origin?: string }, _
       const domainSet = new Set<string>();
       for (const entry of entries) {
         try {
-          const host = new URL(entry.name).hostname;
-          if (host) domainSet.add(host);
+          const resource = new URL(entry.name);
+          if (resource.protocol === 'https:' || resource.protocol === 'http:') domainSet.add(resource.hostname);
         } catch { /* invalid URL */ }
       }
       resourceDomains.push(...domainSet);
     } catch { /* Performance API unavailable */ }
 
+    sendResponse({ resourceDomains });
+    return;
+  }
+
+  if (message.type === 'getStorage' && message.origin === location.origin) {
     sendResponse({
       type: 'storageData',
       localStorage: readStorage(window.localStorage),
-      sessionStorage: readStorage(window.sessionStorage),
-      resourceDomains
+      sessionStorage: readStorage(window.sessionStorage)
     });
     return;
   }

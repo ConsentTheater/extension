@@ -96,15 +96,31 @@ function newTabState(): TabState {
 
 const tabStates = new Map<number, TabState>();
 
-/**
- * Tracks every host each tab has contacted (always-on, lightweight).
- * Map<host, requestCount>. Used by:
- *  - Live inspector: queries cookies for every domain touched (mirrors DevTools
- *    Application tab) and surfaces a "loaded trackers" list with request counts.
- *  - Cookie attribution: cross-references third-party cookies against hosts the
- *    tab actually contacted, so we don't leak cookies from other tabs.
- */
 const tabDomains = new Map<number, Map<string, number>>();
+const liveViews = new Map<number, number>();
+
+function releaseDomains(tabId: number) {
+  const state = tabStates.get(tabId);
+  if (!liveViews.has(tabId) && !(state && isCapturing(state))) tabDomains.delete(tabId);
+}
+
+bAPI.runtime.onConnect?.addListener(port => {
+  if (port.sender?.url !== bAPI.runtime.getURL('ui/sidebar.html')) return;
+  const match = /^ct-live:(\d+)$/.exec(port.name);
+  if (!match) return;
+  const tabId = Number(match[1]);
+  liveViews.set(tabId, (liveViews.get(tabId) ?? 0) + 1);
+  port.onDisconnect.addListener(() => {
+    const remaining = (liveViews.get(tabId) ?? 1) - 1;
+    if (remaining) liveViews.set(tabId, remaining); else liveViews.delete(tabId);
+    releaseDomains(tabId);
+  });
+});
+
+async function cookieStoreFor(tabId: number) {
+  const stores = await bAPI.cookies.getAllCookieStores();
+  return stores.find(store => store.tabIds.includes(tabId))?.id;
+}
 
 // Playbill is bundled into the service worker at build time — no runtime fetch.
 // We keep the full Playbill object (for .stats / .tier / .version) and expose
@@ -120,79 +136,39 @@ function isCapturing(state: TabState): boolean {
 // LIVE INSPECTOR — cookie reading & clearing
 // =============================================================================
 
-async function getLiveCookies(tabId: number): Promise<LiveCookiesResponse> {
+async function getLiveCookies(tabId: number, origin: string): Promise<LiveCookiesResponse> {
   const db = trackerDB;
   const tab = await bAPI.tabs.get(tabId);
-  if (!tab.url || !/^https?:/i.test(tab.url)) {
-    return { cookies: [], trackers: [], url: tab.url || '', hostname: '' };
+  if (!tab.url || !/^https?:/i.test(tab.url) || new URL(tab.url).origin !== origin) {
+    return { cookies: [], trackers: [], url: '', hostname: '' };
   }
 
   const url = new URL(tab.url);
   const hostname = url.hostname;
 
-  // STRATEGY: Try targeted queries first (works in Chrome, Firefox, Edge).
-  // Fall back to getAll({}) + filter only if targeted queries return empty (WaveBox).
-  const seen = new Set<string>();
-  const allRaw: chrome.cookies.Cookie[] = [];
+  const counts = tabDomains.get(tabId) ?? new Map<string, number>();
+  if (liveViews.has(tabId)) tabDomains.set(tabId, counts);
+  try {
+    const data = await bAPI.tabs.sendMessage(tabId, { type: 'getResourceDomains', origin: url.origin }, { frameId: 0 });
+    for (const host of data?.resourceDomains ?? []) {
+      if (!counts.has(host)) counts.set(host, 0);
+    }
+  } catch { /* content script unavailable */ }
 
+  const allRaw: chrome.cookies.Cookie[] = [];
+  const seen = new Set<string>();
   const addCookie = (c: chrome.cookies.Cookie) => {
-    const key = `${c.name}|${c.domain}|${c.path}|${c.storeId}`;
+    const key = `${c.name}|${c.domain}|${c.path}|${JSON.stringify(c.partitionKey)}`;
     if (!seen.has(key)) { seen.add(key); allRaw.push(c); }
   };
-
-  // Step 1: Get first-party cookies via targeted queries
-  try { (await bAPI.cookies.getAll({ url: tab.url })).forEach(addCookie); } catch { /* */ }
-  try { (await bAPI.cookies.getAll({ domain: hostname })).forEach(addCookie); } catch { /* */ }
-  try { (await bAPI.cookies.getAll({ domain: '.' + hostname })).forEach(addCookie); } catch { /* */ }
-
-  // Step 2: Get third-party cookies for domains this tab contacted
-  const trackedDomains = new Set<string>(tabDomains.get(tabId)?.keys() ?? []);
-
-  // Also get resource domains from content script (catches pre-loaded resources)
-  try {
-    const resp = await Promise.race([
-      new Promise<{ resourceDomains?: string[] }>((resolve) => {
-        bAPI.tabs.sendMessage(tabId, { type: 'getStorage' }, (r) => {
-          void bAPI.runtime.lastError;
-          resolve(r || {});
-        });
-      }),
-      new Promise<{ resourceDomains?: string[] }>((resolve) => setTimeout(() => resolve({}), 500))
-    ]);
-    if (resp.resourceDomains) {
-      for (const d of resp.resourceDomains) {
-        trackedDomains.add(d);
-        if (!tabDomains.has(tabId)) tabDomains.set(tabId, new Map());
-        const counts = tabDomains.get(tabId)!;
-        if (!counts.has(d)) counts.set(d, 0);
-      }
-    }
-  } catch { /* content script not available */ }
-
-  for (const domain of trackedDomains) {
-    if (domain === hostname) continue;
-    try { (await bAPI.cookies.getAll({ domain })).forEach(addCookie); } catch { /* */ }
-  }
-
-  // Step 3: Get partitioned cookies (Chrome 119+ CHIPS)
-  try {
-    const partitioned = await (bAPI.cookies.getAll as (details: unknown) => Promise<chrome.cookies.Cookie[]>)({
-      partitionKey: { topLevelSite: url.origin }
-    });
-    if (Array.isArray(partitioned)) partitioned.forEach(addCookie);
-  } catch { /* partitionKey not supported */ }
-
-  // Step 4: WaveBox fallback — if targeted queries returned nothing, try getAll({}) + filter
-  if (allRaw.length === 0) {
-    const allBrowser = await bAPI.cookies.getAll({});
-    const relevantDomains = new Set<string>([hostname, ...trackedDomains]);
-    for (const c of allBrowser) {
-      const cd = c.domain.replace(/^\./, '');
-      for (const rd of relevantDomains) {
-        if (cd === rd || cd.endsWith('.' + rd) || rd.endsWith('.' + cd)) {
-          addCookie(c);
-          break;
-        }
+  const storeId = await cookieStoreFor(tabId);
+  if (storeId !== undefined) {
+    (await bAPI.cookies.getAll({ storeId, url: tab.url })).forEach(addCookie);
+    for (const domain of new Set([hostname, ...counts.keys()])) {
+      const matches = await bAPI.cookies.getAll({ storeId, domain });
+      const partitioned = await bAPI.cookies.getAll({ storeId, domain, partitionKey: { topLevelSite: url.origin } }).catch(() => []);
+      for (const c of [...matches, ...partitioned]) {
+        if (c.domain.replace(/^\./, '') === domain) addCookie(c);
       }
     }
   }
@@ -235,7 +211,7 @@ async function getLiveCookies(tabId: number): Promise<LiveCookiesResponse> {
     return a.domain.localeCompare(b.domain) || a.name.localeCompare(b.name);
   });
 
-  const trackers = buildLiveTrackers(tabId, hostname, db);
+  const trackers = buildLiveTrackers(counts, hostname, db);
 
   return { cookies, trackers, url: tab.url, hostname };
 }
@@ -246,9 +222,7 @@ async function getLiveCookies(tabId: number): Promise<LiveCookiesResponse> {
  * when available. Unknown hosts still appear — the UI groups them into the
  * "unknown third party" bucket so users can spot the zoo.
  */
-function buildLiveTrackers(tabId: number, pageHostname: string, db: TrackerDB): LiveTracker[] {
-  const counts = tabDomains.get(tabId);
-  if (!counts) return [];
+function buildLiveTrackers(counts: Map<string, number>, pageHostname: string, db: TrackerDB): LiveTracker[] {
   const trackers: LiveTracker[] = [];
   for (const [host, count] of counts) {
     if (isSameOrSubdomain(host, pageHostname)) continue;
@@ -293,10 +267,8 @@ async function clearAll(tabId: number): Promise<ClearAllResponse> {
   }
 
   try {
-    const stores = await bAPI.cookies.getAllCookieStores();
-    const store = stores.find(s => s.tabIds.includes(tabId));
-    if (!store) throw new Error('No cookie store for the selected tab');
-    const storeId = store.id;
+    const storeId = await cookieStoreFor(tabId);
+    if (storeId === undefined) throw new Error('No cookie store for the selected tab');
     const hostCookies = await bAPI.cookies.getAll({ storeId, domain: url.hostname });
     const pageCookies = await bAPI.cookies.getAll({ storeId, url: tab.url });
     const partitioned = await bAPI.cookies.getAll({ storeId, partitionKey: { topLevelSite: origin } }).catch(() => []);
@@ -327,14 +299,10 @@ async function clearAll(tabId: number): Promise<ClearAllResponse> {
   return { ok: true, cookiesCleared, storageCleared };
 }
 
-// =============================================================================
-// =============================================================================
-// DOMAIN TRACKER — always on, lightweight. Collects all domains each tab contacts.
-// =============================================================================
-
 bAPI.webRequest.onBeforeRequest.addListener(
   (details): undefined => {
-    if (details.tabId < 0) return;
+    const state = tabStates.get(details.tabId);
+    if (!liveViews.has(details.tabId) && !(state?.hostname && isCapturing(state))) return;
     let host: string;
     try { host = new URL(details.url).hostname; } catch { return; }
     if (!tabDomains.has(details.tabId)) tabDomains.set(details.tabId, new Map());
@@ -343,9 +311,9 @@ bAPI.webRequest.onBeforeRequest.addListener(
     counts.set(host, (counts.get(host) ?? 0) + 1);
     // First time we see this host on this tab — ping the sidebar so its live
     // tracker list refreshes. Repeat hits don't re-notify (count increments only).
-    if (isNewHost) pushToSidebar({ type: 'cookiesChanged', tabId: details.tabId });
+    if (isNewHost && liveViews.has(details.tabId)) pushToSidebar({ type: 'cookiesChanged', tabId: details.tabId });
   },
-  { urls: ['<all_urls>'] }
+  { urls: ['http://*/*', 'https://*/*'] }
 );
 
 // Clear domain tracking on navigation.
@@ -355,14 +323,11 @@ bAPI.webRequest.onBeforeRequest.addListener(
 // onBeforeNavigate but BEFORE onCommitted — they sneak into the freshly-
 // cleared map and look like trackers of the new page. By the time
 // onCommitted fires, unloads are done, so a second reset wipes those ghosts.
-function resetTabDomains(tabId: number) {
-  if (tabId >= 0) tabDomains.set(tabId, new Map());
-}
 bAPI.webNavigation?.onBeforeNavigate?.addListener((details) => {
-  if (details.frameId === 0) resetTabDomains(details.tabId);
+  if (details.frameId === 0) tabDomains.delete(details.tabId);
 });
 bAPI.webNavigation?.onCommitted?.addListener((details) => {
-  if (details.frameId === 0) resetTabDomains(details.tabId);
+  if (details.frameId === 0) tabDomains.delete(details.tabId);
 });
 
 // =============================================================================
@@ -492,26 +457,12 @@ function isCookieAttributableToTab(cookieDomain: string, tabId: number, state: T
 }
 
 bAPI.cookies.onChanged.addListener((changeInfo) => {
-  if (!trackerDB) return;
-
-  const cookieDomain = changeInfo.cookie.domain.replace(/^\./, '');
-
-  // Always notify sidebar about cookie changes (for live inspector)
-  if (!changeInfo.removed) {
-    for (const [tabId, state] of tabStates) {
-      if (isCookieAttributableToTab(cookieDomain, tabId, state)) {
-        pushToSidebar({ type: 'cookiesChanged', tabId });
-      }
-    }
-  }
-
   if (changeInfo.removed) return;
-  const cookie = changeInfo.cookie;
-
-  // Capture pipeline for GDPR test
   for (const [tabId, state] of tabStates) {
     if (!isCapturing(state) || !state.hostname) continue;
-    if (!isCookieAttributableToTab(cookieDomain, tabId, state)) continue;
+    const cookie = changeInfo.cookie;
+    if (!isCookieAttributableToTab(cookie.domain.replace(/^\./, ''), tabId, state)) continue;
+    if (liveViews.has(tabId)) pushToSidebar({ type: 'cookiesChanged', tabId });
 
     const match = matchCookie(trackerDB, cookie.name);
     if (!match) continue;
@@ -553,6 +504,7 @@ bAPI.tabs.onRemoved.addListener((tabId) => {
   if (state?.scanTimer) clearTimeout(state.scanTimer);
   if (state?.updateTimer) clearTimeout(state.updateTimer);
   tabStates.delete(tabId);
+  liveViews.delete(tabId);
   tabDomains.delete(tabId);
   clearCachedHar(tabId);
 });
@@ -560,6 +512,7 @@ bAPI.tabs.onRemoved.addListener((tabId) => {
 bAPI.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.url) {
     const state = tabStates.get(tabId);
+    if (!state?.origin) return;
     let newOrigin: string | null = null;
     try { newOrigin = new URL(changeInfo.url).origin; } catch { /* invalid URL */ }
 
@@ -577,6 +530,7 @@ bAPI.tabs.onUpdated.addListener((tabId, changeInfo) => {
       if (state.scanTimer) { clearTimeout(state.scanTimer); state.scanTimer = null; }
       if (state.updateTimer) { clearTimeout(state.updateTimer); state.updateTimer = null; }
       state.phase = 'idle';
+      releaseDomains(tabId);
       state.scanStartedAt = 0;
       state.consentResolvedAt = 0;
       state.consentAction = null;
@@ -602,10 +556,6 @@ bAPI.tabs.onUpdated.addListener((tabId, changeInfo) => {
       void setBadge(tabId, '', '#6b7280');
     }
   }
-  // Notify sidebar about potential cookie changes on navigation
-  if (changeInfo.status === 'complete') {
-    pushToSidebar({ type: 'cookiesChanged', tabId });
-  }
 });
 
 // =============================================================================
@@ -629,7 +579,7 @@ async function handleMessage(
   switch (message.type) {
     // Live inspector
     case 'getLiveCookies':
-      return getLiveCookies(message.tabId);
+      return getLiveCookies(message.tabId, message.origin);
     case 'clearAll':
       return clearAll(message.tabId);
 
@@ -661,6 +611,11 @@ async function handleMessage(
       };
 
     // Content script
+    case 'canObserveBanner': {
+      const tab = sender.tab;
+      const state = tab?.id === undefined ? undefined : tabStates.get(tab.id);
+      return { ok: !!state && state.phase !== 'idle' && !!tab?.url && new URL(tab.url).origin === state.origin };
+    }
     case 'bannerDetected':
       return recordBanner(sender.tab?.id, message.banner);
     case 'consentResolved':
@@ -717,6 +672,7 @@ async function startTest(tabId: number): Promise<TestResponse> {
     await bAPI.tabs.reload(tabId, { bypassCache: true });
   } catch {
     state.phase = 'idle';
+    releaseDomains(tabId);
     if (tabStates.get(tabId) === state) await setBadge(tabId, '', '#6b7280');
     return { error: 'The page could not be reloaded. Start a new Test scan.' };
   }
@@ -792,7 +748,8 @@ async function buildLiveReport(tabId: number): Promise<Report> {
 
   if (url && hostname) {
     try {
-      const raw = await bAPI.cookies.getAll({ url });
+      const storeId = await cookieStoreFor(tabId);
+      const raw = storeId === undefined ? [] : await bAPI.cookies.getAll({ url, storeId });
       for (const c of raw) {
         const match = matchCookie(trackerDB, c.name);
         cookies.push({

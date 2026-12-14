@@ -1,135 +1,72 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { browserAPI } from '@/lib/browser-api';
-import type { LiveCookiesResponse, LiveCookie, LiveTracker, StorageEntry } from '@/ui/types/messages';
+import type { LiveCookiesResponse, StorageEntry } from '@/ui/types/messages';
 
-export interface LiveData {
-  cookies: LiveCookie[];
-  trackers: LiveTracker[];
-  localStorage: StorageEntry[];
-  sessionStorage: StorageEntry[];
-  hostname: string;
-  url: string;
-  loading: boolean;
-  error: string | null;
-  refresh: () => void;
-}
+const empty = { cookies: [], trackers: [], hostname: '', url: '', localStorage: [], sessionStorage: [] };
 
-/**
- * Simplified live cookie/storage hook.
- * Queries background for cookies + content script for storage.
- * Re-fetches on tab activation, URL change, and cookie changes.
- */
-export function useLiveCookies(): LiveData {
-  const [cookies, setCookies] = useState<LiveCookie[]>([]);
-  const [trackers, setTrackers] = useState<LiveTracker[]>([]);
-  const [ls, setLs] = useState<StorageEntry[]>([]);
-  const [ss, setSs] = useState<StorageEntry[]>([]);
-  const [hostname, setHostname] = useState('');
-  const [url, setUrl] = useState('');
+export function useLiveCookies(tabId?: number, url?: string) {
+  const [data, setData] = useState<LiveCookiesResponse & { localStorage: StorageEntry[]; sessionStorage: StorageEntry[] }>(empty);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const mountedRef = useRef(true);
+  const mounted = useRef(false);
+  const revision = useRef(0);
+  const origin = url && /^https?:/i.test(url) ? new URL(url).origin : null;
 
-  const fetchData = useCallback(async () => {
+  const refresh = useCallback(async () => {
+    if (!mounted.current || tabId === undefined || !origin) return;
+    const request = ++revision.current;
     try {
-      // Get active tab
-      const [tab] = await browserAPI.tabs.query({ active: true, currentWindow: true });
-      if (!mountedRef.current) return;
-
-      if (!tab?.id || !tab.url || !/^https?:/i.test(tab.url)) {
-        setCookies([]);
-        setTrackers([]);
-        setLs([]);
-        setSs([]);
-        setHostname('');
-        setUrl(tab?.url || '');
-        setLoading(false);
-        setError(null);
-        return;
-      }
-
-      // Get cookies from background
-      const resp = await new Promise<LiveCookiesResponse | null>((resolve) => {
-        browserAPI.runtime.sendMessage({ type: 'getLiveCookies', tabId: tab.id }, (r) => {
-          void browserAPI.runtime.lastError;
-          resolve(r ?? null);
-        });
-      });
-
-      if (!mountedRef.current) return;
-
-      if (resp && resp.cookies) {
-        setCookies(resp.cookies);
-        setTrackers(resp.trackers ?? []);
-        setHostname(resp.hostname || '');
-        setUrl(resp.url || tab.url);
-      } else {
-        setCookies([]);
-        setTrackers([]);
-        setHostname('');
-        setUrl(tab.url);
-      }
-
-      // Get storage from content script — retry if not ready yet
-      const fetchStorage = (retriesLeft: number) => {
-        browserAPI.tabs.sendMessage(tab.id!, { type: 'getStorage' }, (storageResp) => {
-          void browserAPI.runtime.lastError;
-          if (!mountedRef.current) return;
-          if (storageResp && storageResp.type === 'storageData') {
-            setLs(storageResp.localStorage || []);
-            setSs(storageResp.sessionStorage || []);
-          } else if (retriesLeft > 0) {
-            setTimeout(() => fetchStorage(retriesLeft - 1), 500);
-          }
-        });
-      };
-      try {
-        fetchStorage(3);
-      } catch { /* content script not loaded */ }
-
+      const [live, storage] = await Promise.all([
+        browserAPI.runtime.sendMessage({ type: 'getLiveCookies', tabId, origin }) as Promise<LiveCookiesResponse & { error?: string }>,
+        browserAPI.tabs.sendMessage(tabId, { type: 'getStorage', origin }, { frameId: 0 }).catch(() => null)
+      ]);
+      if (!mounted.current || request !== revision.current) return;
+      if (!live || live.error) throw new Error(live?.error || 'Could not read cookies');
+      setData(live.url && new URL(live.url).origin === origin ? {
+        ...live, localStorage: storage?.localStorage ?? [], sessionStorage: storage?.sessionStorage ?? []
+      } : empty);
       setError(null);
     } catch (e) {
-      if (mountedRef.current) {
+      if (mounted.current && request === revision.current) {
+        setData(empty);
         setError(e instanceof Error ? e.message : String(e));
       }
     } finally {
-      if (mountedRef.current) setLoading(false);
+      if (mounted.current && request === revision.current) setLoading(false);
     }
-  }, []);
+  }, [tabId, origin]);
 
-  // Initial fetch
   useEffect(() => {
-    mountedRef.current = true;
-    fetchData();
-    return () => { mountedRef.current = false; };
-  }, [fetchData]);
-
-  // Re-fetch on tab change
-  useEffect(() => {
-    const onActivated = () => { fetchData(); };
-    browserAPI.tabs.onActivated.addListener(onActivated);
-    return () => browserAPI.tabs.onActivated.removeListener(onActivated);
-  }, [fetchData]);
-
-  // Re-fetch on URL change
-  useEffect(() => {
-    const onUpdated: Parameters<typeof browserAPI.tabs.onUpdated.addListener>[0] = (_tabId, change) => {
-      if (change.url || change.status === 'complete') {
-        setTimeout(fetchData, 300); // small delay for cookies to settle
-      }
+    if (tabId === undefined || !origin) { setLoading(false); return; }
+    mounted.current = true;
+    let port: chrome.runtime.Port;
+    let retry: ReturnType<typeof setTimeout>;
+    function connect() {
+      port = browserAPI.runtime.connect({ name: `ct-live:${tabId}` });
+      port.onDisconnect.addListener(() => {
+        void browserAPI.runtime.lastError;
+        if (mounted.current) retry = setTimeout(connect, 500);
+      });
+      void refresh();
+    }
+    connect();
+    const onMessage = (msg: { type?: string; tabId?: number }) => {
+      if (msg.type === 'cookiesChanged' && msg.tabId === tabId) void refresh();
     };
-    browserAPI.tabs.onUpdated.addListener(onUpdated);
-    return () => browserAPI.tabs.onUpdated.removeListener(onUpdated);
-  }, [fetchData]);
-
-  // Listen for cookiesChanged from background
-  useEffect(() => {
-    const onMessage = (msg: { type?: string }) => {
-      if (msg?.type === 'cookiesChanged') fetchData();
+    const onUpdated: Parameters<typeof browserAPI.tabs.onUpdated.addListener>[0] = (id, change) => {
+      if (id === tabId && change.status === 'complete') void refresh();
     };
     browserAPI.runtime.onMessage.addListener(onMessage);
-    return () => browserAPI.runtime.onMessage.removeListener(onMessage);
-  }, [fetchData]);
+    browserAPI.tabs.onUpdated.addListener(onUpdated);
+    return () => {
+      mounted.current = false;
+      ++revision.current;
+      clearTimeout(retry);
+      port.disconnect();
+      browserAPI.runtime.onMessage.removeListener(onMessage);
+      browserAPI.tabs.onUpdated.removeListener(onUpdated);
+    };
+  }, [refresh, tabId, origin]);
 
-  return { cookies, trackers, localStorage: ls, sessionStorage: ss, hostname, url, loading, error, refresh: fetchData };
+  return { ...data, loading, error, refresh };
 }

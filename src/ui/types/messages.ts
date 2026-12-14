@@ -11,8 +11,9 @@ export type TestPhase = 'idle' | 'testing' | 'reporting' | 'monitoring';
 
 export type ExtensionMessage =
   // Live inspector
-  | { type: 'getLiveCookies'; tabId: number }
-  | { type: 'getStorage'; }
+  | { type: 'getLiveCookies'; tabId: number; origin: string }
+  | { type: 'getStorage'; origin: string }
+  | { type: 'getResourceDomains'; origin: string }
   | { type: 'clearAll'; tabId: number }
   | { type: 'cookiesChanged'; tabId: number }
   // Playbill metadata
@@ -23,10 +24,11 @@ export type ExtensionMessage =
   | { type: 'getReport'; tabId: number }
   | { type: 'getHar'; tabId: number; origin: string }
   // Content script → background
+  | { type: 'canObserveBanner' }
   | { type: 'bannerDetected'; banner: ObservedBanner }
   | { type: 'consentResolved'; action: ConsentAction }
   // Content script → sidebar (storage data)
-  | { type: 'storageData'; localStorage: StorageEntry[]; sessionStorage: StorageEntry[]; resourceDomains: string[] }
+  | { type: 'storageData'; localStorage: StorageEntry[]; sessionStorage: StorageEntry[] }
   // Background → sidebar
   | { type: 'reportReady'; tabId: number }
   | { type: 'reportUpdated'; tabId: number };

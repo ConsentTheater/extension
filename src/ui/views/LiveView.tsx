@@ -57,8 +57,8 @@ function formatLifetime(expirationDate?: number): string | null {
   return `${(diff / 31536000).toFixed(1)} years`;
 }
 
-export function LiveView({ onSettingsOpen, url: pageUrl, supported }: { onSettingsOpen: () => void; url?: string; supported: boolean }) {
-  const { cookies, trackers, localStorage, sessionStorage, hostname, loading, error, refresh } = useLiveCookies();
+export function LiveView({ tabId, onSettingsOpen, url: pageUrl, supported }: { tabId?: number; onSettingsOpen: () => void; url?: string; supported: boolean }) {
+  const { cookies, trackers, localStorage, sessionStorage, hostname, loading, error, refresh } = useLiveCookies(tabId, pageUrl);
   const { settings } = useSettings();
   const [clearing, setClearing] = useState(false);
   const [testing, setTesting] = useState(false);

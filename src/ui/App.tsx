@@ -9,7 +9,7 @@ import { browserAPI } from '@/lib/browser-api';
 export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [consented, setConsented] = useState<boolean | null>(null); // null = loading
-  const tab = useCurrentTab();
+  const tab = useCurrentTab(consented === true);
   const supported = !!(tab?.url && /^https?:/i.test(tab.url));
 
   useSettings();
@@ -42,7 +42,7 @@ export function App() {
         </div>
       ) : (
         <div className="flex-1 flex flex-col overflow-hidden">
-          <LiveView onSettingsOpen={() => setSettingsOpen(true)} url={tab?.url} supported={supported} />
+          <LiveView key={`${tab?.id}:${tab?.url}`} tabId={tab?.id} onSettingsOpen={() => setSettingsOpen(true)} url={tab?.url} supported={supported} />
         </div>
       )}
 

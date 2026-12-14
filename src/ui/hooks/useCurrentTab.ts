@@ -6,10 +6,11 @@ import { browserAPI } from '@/lib/browser-api';
  * tab activation and URL updates — the sidebar persists, so we need to keep
  * re-syncing.
  */
-export function useCurrentTab(): chrome.tabs.Tab | null {
+export function useCurrentTab(enabled = true): chrome.tabs.Tab | null {
   const [tab, setTab] = useState<chrome.tabs.Tab | null>(null);
 
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
 
     const refresh = async () => {
@@ -39,7 +40,7 @@ export function useCurrentTab(): chrome.tabs.Tab | null {
       browserAPI.tabs.onUpdated.removeListener(onUpdated);
       browserAPI.windows?.onFocusChanged?.removeListener?.(onFocusChanged);
     };
-  }, []);
+  }, [enabled]);
 
   return tab;
 }
