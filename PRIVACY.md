@@ -1,164 +1,91 @@
-# ConsentTheater Privacy Policy
+# ConsentTheater extension privacy policy
 
-_Last updated: 2026-07-10_
+_Last updated: 2026-12-01_
 
-ConsentTheater is a browser extension that audits web pages for GDPR-relevant
-tracking behavior. It is built around a single rule: **nothing leaves your
-browser**.
+ConsentTheater inspects pages in your browser. The extension includes the Playbill tracker
+catalogue and does not upload inspection results or send telemetry.
 
-This document explains exactly what happens on your device, what we never do,
-and why each browser permission is required.
+## What Live reads
 
-## TL;DR
+After you accept the welcome screen, Live opens on the selected tab. You do not need to click
+Test. Live reads cookie names, values and attributes from that tab's cookie store for the site
+and hosts the page contacted. This can include login cookies and third-party cookies that the
+browser keeps separately for this site (partitioned cookies).
 
-- We do not collect, transmit, sell, or share any personal data.
-- We have no servers, no analytics, no telemetry, no accounts, no cloud sync.
-- Scans are performed locally and on demand only — never in the background.
-- Scan results live in memory and are cleared when the tab closes.
-- The extension is fully open source under the AGPL-3.0-or-later license.
+For localStorage and sessionStorage, Live reads each key and its full string value from the
+top-level page. It uses the string length for the displayed size and sends the sidebar a
+preview of up to 500 UTF-16 code units. A short value can appear in full. Live does not read
+IndexedDB records.
 
-## What data the extension handles
+Live counts requests by hostname for the selected tab. When you switch tabs or leave Live, it
+drops those counts unless a Test is running there. Live can also ask the page which hosts it
+loaded resources from before you opened the sidebar. Those names come from the page, not from
+a browsing history kept by the extension.
 
-When you click **Scan this page**, ConsentTheater inspects the page you
-explicitly asked it to scan. During that scan it processes, _entirely on your
-device_:
+## What happens when you click Test or Clear
 
-- **Cookies** for the scanned origin (to classify which are tracking cookies).
-- **Outgoing network request URLs** for the scanned tab (to identify third-party
-  tracker hosts).
-- **Consent banner DOM text and button labels** on the scanned page (to detect
-  dark-pattern banners and capture your Accept / Reject / Manage click).
-- **localStorage, sessionStorage, IndexedDB** listings for the scanned origin
-  (names and sizes only, not contents — and only so we can report which
-  trackers stored data).
+Test asks the browser to clear site data and reload the tab. Clear asks it to remove site data
+without starting a Test. Both can sign you out or erase unsaved work on the site. Opening Live
+alone does not clear anything.
 
-None of this leaves your browser. It is used to produce the on-screen report
-and is discarded when you close the tab or close the sidebar.
+During a Test, the extension looks for consent banners, reads their text and button labels,
+and records a banner choice if it recognizes your click. It observes cookies and network
+requests for the test report. Its network trace (HAR) can include full URLs and query values,
+request and response headers, status codes, timings, the browser user agent and server IP
+addresses. It does not record request or response bodies.
 
-## What data the extension stores
+After the first snapshot, Test keeps monitoring the same tab, even if you close the sidebar or
+switch tabs. Closing the tested tab or navigating it to a different origin ends that Test. The
+browser can also stop the background worker and discard its in-memory report.
 
-ConsentTheater writes a small amount of data to your browser's local
-extension storage (`chrome.storage.local` / `browser.storage.local`). This
-storage lives on your device, is scoped to the extension, and is not
-synchronized to any cloud:
+## What stays in the browser
 
-- Your **UI preferences** (theme, dark mode, high-contrast mode, HAR
-  sanitizer toggle, pretty value output).
-- The **Playbill tracker catalogue version** the extension is using (a single
-  string like `0.6.0`, so the sidebar can display which version you have).
+Live holds cookie values and storage previews in sidebar memory until you switch tabs or leave
+Live. The extension saves your welcome-screen choice and settings in local extension storage.
+It does not save a history of Live inspections there.
 
-There are no identifiers, no scan history, no per-site data, and no timestamps
-in this storage. Uninstalling the extension removes it.
+Test can cache an unsanitized HAR in browser session storage so it remains available after the
+background worker restarts. The cache is tied to the tested tab and origin. Closing that tab or
+starting a new Test in it clears the cache. Restarting the browser clears session storage.
+Caching a HAR does not download a file.
 
-## What data the extension does not collect
+## Copying, printing and exporting
 
-- No browsing history.
-- No visited URLs.
-- No IP address, user agent, or device fingerprint.
-- No page contents beyond what is explicitly required for the scan above.
-- No form data, passwords, cookies _you_ own (login sessions, carts, etc.),
-  or anything bound to your identity on other sites.
-- No telemetry, crash reports, or "anonymous usage statistics".
-- No advertising identifiers.
+Copy puts report JSON on your clipboard. PDF opens a separate report tab. That tab holds the
+report and its language choice in memory; it does not save them in local extension storage.
+Use the browser's print dialog to print or save a PDF. HAR downloads the network trace from a
+Test. Files and clipboard copies can outlast the browser session.
 
-## Network activity
+The HAR sanitizer is on by default and applies to the downloaded copy. It redacts cookie
+values in Cookie and Set-Cookie headers, and the values of Authorization, Proxy-Authorization,
+X-API-Key, X-Auth-Token and X-Access-Token headers. URLs, query values and other headers can
+still contain personal data or credentials. Turning the sanitizer off leaves captured headers
+intact. Review any report or HAR before sharing it.
 
-The extension performs **zero** outbound network requests to ConsentTheater or
-any third party during normal use.
+## Browser permissions
 
-The only bundled remote resource is the tracker catalogue
-([`@consenttheater/playbill`](https://codeberg.org/ConsentTheater/playbill)),
-which is **bundled into the extension at build time**. No runtime fetch, no
-CDN call, no update check initiated by the extension. Catalogue updates ship
-through normal browser extension updates (Chrome Web Store, Firefox AMO).
+| Permission | What it does |
+| --- | --- |
+| `cookies` | Read cookies for Live and observe cookie changes during a Test. Clear uses this permission to remove site cookies. |
+| `storage` | Remember your welcome-screen choice and settings, and keep the Test HAR in session storage. |
+| `tabs` | Identify the selected page, reload it for Test and open the print report. |
+| `webRequest` | Count hosts for Live and record network traffic during a Test. |
+| `webNavigation` | Reset host counts when the tab navigates. |
+| `browsingData` | Remove site data such as cookies, local storage, IndexedDB, caches and service workers when you choose Test or Clear. |
+| `sidePanel` (Chrome), `sidebar_action` (Firefox) | Open the sidebar from the toolbar. |
+| `<all_urls>` | Allow Live and Test to work on the sites you choose. The browser can deliver events from other tabs; the extension does not keep host counts for tabs without an open Live view or an active Test. |
 
-## HAR exports and the sanitizer toggle
+## Source and policy changes
 
-When you export a HAR file, the extension serialises the captured network
-trace to a JSON file and triggers a browser download. This file is written to
-your download folder — it is not uploaded anywhere.
-
-HAR files can contain sensitive data: Cookie values, Authorization tokens,
-and Set-Cookie headers. Since version 0.6.0, the **HAR Sanitizer** is on by
-default. When enabled, it redacts sensitive header values before the file is
-written:
-
-- **Cookie** and **Set-Cookie** values are replaced with `[redacted]` —
-  cookie names are preserved so the HAR remains useful for audit (e.g.
-  `_ga=[redacted]`).
-- **Authorization**, **Proxy-Authorization**, **X-API-Key**,
-  **X-Auth-Token**, and **X-Access-Token** values are fully redacted.
-
-Turning the sanitizer off in Settings produces a raw HAR with all header
-values intact. This is intended for auditors who need the full credential
-trail and understand the sensitivity of the file they are creating.
-
-## Report language
-
-The report page (opened when you click PDF) includes a language dropdown
-(English, Spanish, French, German, Italian). Your language choice is kept in
-the report page's memory only — it is not written to extension storage and
-resets to English each time you open a new report. The sidebar UI is not
-translated; only the report page is.
-
-## Permissions — why each one is requested
-
-| Permission                    | Why it is needed                                                                 |
-|-------------------------------|----------------------------------------------------------------------------------|
-| `cookies`                     | Read and clear cookies for the scanned origin, so the scan starts from a clean slate and so the report can classify which cookies were set. |
-| `storage`                     | Save your UI preferences (theme, contrast, HAR sanitizer toggle) in local extension storage. |
-| `tabs`                        | Know which tab you want to scan and re-sync the sidebar when you switch tabs.    |
-| `webRequest`                  | Observe outgoing requests during a scan to identify third-party tracker hosts.   |
-| `webNavigation`               | Know when the scanned tab finishes reloading, so the scan can capture pre-consent requests reliably. |
-| `browsingData`                | Clear `localStorage`, `sessionStorage`, `IndexedDB`, `cacheStorage`, and service workers for the scanned origin before the scan reloads the page — this is how we measure the _first visit_ state a real user would see. |
-| `sidePanel` (Chrome only)     | Open the ConsentTheater sidebar from the toolbar icon.                           |
-| `sidebar_action` (Firefox only) | Open the ConsentTheater sidebar from the toolbar icon.                        |
-| `<all_urls>` (host access)    | Required for the above APIs to cover any site you might want to scan. The content script only does work on the tab where you click **Scan**. |
-
-No permission is used for any purpose other than the ones listed above.
-
-## Scan model — why it is on demand
-
-ConsentTheater does **not** passively analyze every page you visit, even though
-its host permission covers all URLs. The scan pipeline only runs when you
-click **Scan this page**. This is a deliberate product decision:
-
-- Your normal browsing is never observed.
-- A scan requires wiping cookies and storage for the origin and reloading the
-  tab — something we would never do without an explicit action from you.
-- There is no passive "recent activity" log to leak.
-
-## Data retention
-
-- Scan reports live in the extension's service worker memory for the lifetime
-  of the tab. They are cleared when the tab closes or when the service worker
-  is evicted by the browser.
-- There is nothing to export, no "delete my data" request to fulfill — because
-  there is no account, no cloud, and no server-side copy.
-
-## Open source
-
-The full source code, manifest, and build pipeline are published under
-**AGPL-3.0-or-later** at
-[codeberg.org/ConsentTheater/extension](https://codeberg.org/ConsentTheater/extension).
-The tracker catalogue is published separately under the same license at
-[codeberg.org/ConsentTheater/playbill](https://codeberg.org/ConsentTheater/playbill).
-You can verify every claim in this document by reading the code.
+The [extension](https://codeberg.org/ConsentTheater/extension) and [Playbill
+catalogue](https://codeberg.org/ConsentTheater/playbill) are open source under
+AGPL-3.0-or-later. Policy changes appear in the [changelog](CHANGELOG.md).
 
 ## Children
 
-ConsentTheater is a general-purpose privacy tool and is not directed at
-children under 13. We do not knowingly collect information from anyone,
-including children.
-
-## Changes to this policy
-
-Substantive changes to this policy will be noted in the extension's
-[CHANGELOG](https://codeberg.org/ConsentTheater/extension/releases) and in
-the commit history of this file.
+ConsentTheater is a general-purpose tool and is not directed at children under 13.
 
 ## Contact
 
-- Email: **developer@consenttheater.org**
-- Issues: [codeberg.org/ConsentTheater/extension/issues](https://codeberg.org/ConsentTheater/extension/issues)
-- Website: [consenttheater.org](https://consenttheater.org)
+Email [developer@consenttheater.org](mailto:developer@consenttheater.org) or open an
+[extension issue](https://codeberg.org/ConsentTheater/extension/issues).

@@ -29,22 +29,21 @@ background needed. If you can use a browser, you can use ConsentTheater.
 
 ## Features
 
-- **One-click clean-slate scan** — wipes the site's cookies, localStorage, sessionStorage,
-  IndexedDB, cache and service workers, then reloads. Every scan starts from a true first visit.
+- **Test** asks the browser to clear the site's cookies and stored data, then reloads the tab.
+  This can sign you out. The report warns if the extension could not confirm cleanup.
 - **Catches pre-consent tracking** — the most common GDPR problem is trackers that fire
   *before* you accept the banner. ConsentTheater watches the page from the moment it loads
   and flags every tracker that sneaks in early.
 - **Understands the banner** — finds Accept / Reject / Manage buttons and times the scan
   around your click, so "before you agreed" really means before you agreed.
-- **Live third-party inspector** — always-on view of every cookie, every storage key, and
-  every third-party host the current page contacts, bucketed into Trackers / CDN / Unknown.
+- **Live inspector** shows cookies, storage previews and contacted hosts for the selected tab
+  while the sidebar's Live view is open. It doesn't require a Test.
 - **Plain-language facts, not verdicts** — every tracker is tagged with the consent
   burden it carries (`required_strict`, `required`, `contested`, `minimal`) and whether
   it fired before or after the user resolved the banner. ConsentTheater does not pretend
   to be a regulator.
-- **Shareable report** — one click copies a clean summary you can paste to a friend, a
-  support team, or (if you go that far) a regulator.
-- **Privacy by design** — nothing leaves your browser. No server, no telemetry, no accounts.
+- **Reports** can be copied as JSON or printed. Review them before sharing.
+- **Local inspection** uses the bundled tracker catalogue without uploading results.
 
 ## Screenshots
 
@@ -115,18 +114,12 @@ relies on.
 
 ## How it works
 
-1. Open any website.
-2. Click the **ConsentTheater icon** in your browser toolbar. A sidebar slides in and stays
-   open while you browse.
-3. Click **Scan this page**. ConsentTheater clears the site's cookies and stored data for
-   you, reloads the page, and watches quietly.
-4. In about six seconds — or the moment you click Accept / Reject on the cookie banner —
-   you'll see the breakdown of what fired before consent.
-5. Hit **Copy report** to share the findings, or **Rescan** to run it again. The **Live**
-   tab shows every cookie, every storage entry, and every third-party call in real time.
-
-The sidebar remembers where you are across tabs, so you can hop between sites and pick up
-where you left off.
+1. Open a site and click the **ConsentTheater icon**. After you accept the welcome screen,
+   **Live** inspects the selected tab without clearing site data.
+2. To record a network trace, click **Test**. Monitoring continues after the first snapshot,
+   even if you switch tabs or close the sidebar. Close the tested tab to stop it.
+3. Use **Copy** for report JSON, **PDF** to open a printable report, or **HAR** to download
+   the network trace from a Test.
 
 ## What you see
 
@@ -227,9 +220,8 @@ Tracker signatures come from **[@consenttheater/playbill](https://codeberg.org/C
 as an npm dependency — bundled into `background.js` at build time. The DB isn't vendored into
 this repo; to update tracker coverage, bump the Playbill version.
 
-Scans are strictly **on demand**. There's no passive analysis on every page —
-`webRequest`/`cookies.onChanged` only attribute to the capture pipeline for tabs with an
-active scan, and all scan state is cleared the moment the tab navigates or closes.
+The extension keeps request counts by hostname for tabs open in Live or running a Test.
+Live can also read resource hostnames already available on the selected page.
 
 ### Message protocol
 
@@ -246,7 +238,8 @@ Runtime messages between sidebar, content script and background. Single source o
 | `clearAll`          | sidebar    | Wipe cookies + site storage for the current origin.          |
 | `bannerDetected`    | content    | Records banner shape (accept / reject / manage buttons).     |
 | `consentResolved`   | content    | Marks `consentResolvedAt` and which button was clicked.      |
-| `storageData`       | content    | Response to `getStorage` — localStorage / sessionStorage / resource domains. |
+| `storageData`       | content    | Returns localStorage and sessionStorage keys, lengths and value previews. |
+| `getResourceDomains`| background | Requests resource hostnames from the top-level page. |
 | `cookiesChanged`    | background | Push — sidebar refreshes its live view.                      |
 | `reportReady`       | background | Push — scan window expired, report available.                |
 | `reportUpdated`     | background | Push — monitoring phase appended new trackers / cookies.     |
@@ -286,9 +279,13 @@ bump.
 
 ## Privacy
 
-Every scan runs inside your browser. ConsentTheater doesn't phone home, doesn't upload what
-it finds, doesn't have a server, and has no accounts. The only network requests leaving your
-machine are the ones the website itself would have made anyway — we just watch them.
+Live reads cookie names and values for the site and hosts it contacted, including supported
+partitioned cookies. It reads each localStorage and sessionStorage value to get its length
+and show up to 500 UTF-16 code units. It does not read IndexedDB records.
+
+A Test can keep its raw HAR in browser session storage. The default sanitizer redacts selected
+headers on download, but URLs and query values remain. See the [extension privacy policy](PRIVACY.md)
+for what stays in memory, what the browser saves and what to check before sharing an export.
 
 ## Changelog
 
