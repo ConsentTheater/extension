@@ -30,7 +30,7 @@ export function ConsentView({ onAccept }: { onAccept: () => void }) {
               <PermissionRow
                 icon={<Eye size={16} />}
                 title="Cookies and contacted hosts"
-                description="Live reads cookie names and values for the site and hosts it contacted. These can include login cookies and cookies stored separately for this site. Live drops the tab's host counts when you switch tabs or leave Live, unless a Test is running there."
+                description="Live requests cookies for the site and hosts it contacted, including login cookies. The browser may also return cookies for other subdomains. Live filters those out before showing results. Live drops the tab's host counts when you switch tabs or leave Live, unless a Test is running there."
               />
               <Separator />
               <PermissionRow

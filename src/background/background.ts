@@ -163,9 +163,11 @@ async function getLiveCookies(tabId: number, origin: string): Promise<LiveCookie
     const key = `${c.name}|${c.domain}|${c.path}|${JSON.stringify(c.partitionKey)}`;
     if (!seen.has(key)) { seen.add(key); allRaw.push(c); }
   };
-  const storeId = await cookieStoreFor(tabId);
-  if (view && tabDomains.get(tabId) === counts) Object.assign(view, { hostname, storeId });
-  if (storeId !== undefined) {
+  const trackers = buildLiveTrackers(counts, hostname, db);
+  try {
+    const storeId = await cookieStoreFor(tabId);
+    if (view && tabDomains.get(tabId) === counts) Object.assign(view, { hostname, storeId });
+    if (storeId === undefined) throw new Error('No cookie store for the selected tab');
     (await bAPI.cookies.getAll({ storeId, url: tab.url })).forEach(addCookie);
     for (const domain of new Set([hostname, ...counts.keys()])) {
       const matches = await bAPI.cookies.getAll({ storeId, domain });
@@ -174,6 +176,8 @@ async function getLiveCookies(tabId: number, origin: string): Promise<LiveCookie
         if (c.domain.replace(/^\./, '') === domain) addCookie(c);
       }
     }
+  } catch {
+    return { cookiesUnavailable: true, cookies: [], trackers, url: tab.url, hostname };
   }
 
   const cookies: LiveCookie[] = allRaw.map(c => {
@@ -213,8 +217,6 @@ async function getLiveCookies(tabId: number, origin: string): Promise<LiveCookie
     if (a.isThirdParty !== b.isThirdParty) return a.isThirdParty ? 1 : -1;
     return a.domain.localeCompare(b.domain) || a.name.localeCompare(b.name);
   });
-
-  const trackers = buildLiveTrackers(counts, hostname, db);
 
   return { cookies, trackers, url: tab.url, hostname };
 }

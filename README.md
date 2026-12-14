@@ -279,8 +279,9 @@ bump.
 
 ## Privacy
 
-Live reads cookie names and values for the site and hosts it contacted, including supported
-partitioned cookies. It reads each localStorage and sessionStorage value to get its length
+Live requests cookies for the site and hosts it contacted, including supported partitioned
+cookies. The browser can return cookies for other subdomains too. Live filters those out
+before sending results to the sidebar. It reads each localStorage and sessionStorage value to get its length
 and show up to 500 UTF-16 code units. It does not read IndexedDB records.
 
 A Test can keep its raw HAR in browser session storage. The default sanitizer redacts selected

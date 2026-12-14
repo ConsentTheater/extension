@@ -98,6 +98,7 @@ export interface LiveTracker {
 
 /** Live inspector response — all cookies for the current tab's site. */
 export interface LiveCookiesResponse {
+  cookiesUnavailable?: boolean;
   cookies: LiveCookie[];
   trackers: LiveTracker[];
   url: string;

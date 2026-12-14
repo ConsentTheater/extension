@@ -52,6 +52,11 @@ it('counts hosts only for the open inspector and never asks for the whole cookie
     expect(query).toMatchObject({ storeId: 'selected' });
     expect('domain' in query || 'url' in query).toBe(true);
   }
+  getAll.mockRejectedValueOnce(new Error('firstPartyDomain is required'));
+  expect(await inspect(7)).toMatchObject({
+    cookiesUnavailable: true, cookies: [], trackers: live.trackers, url: page, hostname: live.hostname
+  });
+  expect((await inspect(7)).cookies).toEqual(live.cookies);
   const change = (domain: string, removed = false, storeId = 'selected') =>
     onChanged.addListener.mock.calls[0][0]({ removed, cookie: { domain, storeId } });
   notify.mockClear();

@@ -1,6 +1,6 @@
 # ConsentTheater extension privacy policy
 
-_Last updated: 2026-12-01_
+_Last updated: 2026-12-14_
 
 ConsentTheater inspects pages in your browser. The extension includes the Playbill tracker
 catalogue and does not upload inspection results or send telemetry.
@@ -8,9 +8,10 @@ catalogue and does not upload inspection results or send telemetry.
 ## What Live reads
 
 After you accept the welcome screen, Live opens on the selected tab. You do not need to click
-Test. Live reads cookie names, values and attributes from that tab's cookie store for the site
-and hosts the page contacted. This can include login cookies and third-party cookies that the
-browser keeps separately for this site (partitioned cookies).
+Test. Live asks the browser for cookie names, values and attributes for the site and hosts
+it contacted. These can include login cookies and cookies the browser keeps separately for
+this site (partitioned cookies). The browser can also return cookies for subdomains the page
+never contacted. The extension filters those out before sending results to the sidebar.
 
 For localStorage and sessionStorage, Live reads each key and its full string value from the
 top-level page. It uses the string length for the displayed size and sends the sidebar a

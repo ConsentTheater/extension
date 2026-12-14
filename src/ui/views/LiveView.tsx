@@ -58,7 +58,7 @@ function formatLifetime(expirationDate?: number): string | null {
 }
 
 export function LiveView({ tabId, onSettingsOpen, url: pageUrl, supported }: { tabId?: number; onSettingsOpen: () => void; url?: string; supported: boolean }) {
-  const { cookies, trackers, localStorage, sessionStorage, hostname, loading, error, refresh } = useLiveCookies(tabId, pageUrl);
+  const { cookies, cookiesUnavailable, trackers, localStorage, sessionStorage, hostname, loading, error, refresh } = useLiveCookies(tabId, pageUrl);
   const { settings } = useSettings();
   const [clearing, setClearing] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -269,7 +269,7 @@ export function LiveView({ tabId, onSettingsOpen, url: pageUrl, supported }: { t
 
         {/* Summary */}
         <div className="flex flex-wrap gap-x-3 gap-y-0.5 px-4 pt-1 pb-2 text-xs text-muted-foreground">
-          <span><span className="font-mono font-semibold text-foreground">{cookies.length}</span> cookies</span>
+          <span><span className="font-mono font-semibold text-foreground">{cookiesUnavailable ? '—' : cookies.length}</span> cookies</span>
           {thirdPartyCookies.length > 0 && (
             <span><span className="font-mono font-semibold text-warning">{thirdPartyCookies.length}</span> third-party</span>
           )}
@@ -317,7 +317,9 @@ export function LiveView({ tabId, onSettingsOpen, url: pageUrl, supported }: { t
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
             Cookies by domain
           </h3>
-          {domainGroups.length === 0 ? (
+          {cookiesUnavailable ? (
+            <p role="status" className="text-xs text-muted-foreground">The browser couldn’t provide cookies for this tab.</p>
+          ) : domainGroups.length === 0 ? (
             <Card>
               <CardContent className="p-4 text-center">
                 <ShieldCheck size={22} weight="duotone" className="mx-auto mb-2 text-green-600" />
