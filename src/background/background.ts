@@ -249,14 +249,29 @@ function buildLiveTrackers(counts: Map<string, number>, pageHostname: string, db
   return trackers;
 }
 
-async function clearAll(tabId: number): Promise<ClearAllResponse> {
+async function removeSiteData(url: URL, tabId: number, test: boolean, storeId?: string) {
+  if (bAPI.runtime.getURL?.('').startsWith('moz-extension:')) {
+    storeId ??= await cookieStoreFor(tabId);
+    if (!storeId) throw new Error('No cookie store for the selected tab');
+    const options = { hostnames: [url.host], cookieStoreId: storeId };
+    await bAPI.browsingData.remove(options as chrome.browsingData.RemovalOptions, {
+      localStorage: true, indexedDB: true, ...(test && { cookies: true })
+    });
+    return test ? CLEANUP_WARNING : undefined;
+  }
+  await bAPI.browsingData.remove({ origins: [url.origin] }, {
+    localStorage: true, indexedDB: true, cacheStorage: true, serviceWorkers: true, cache: true,
+    ...(test && { cookies: true })
+  });
+}
+
+async function clearAll(tabId: number, origin: string): Promise<ClearAllResponse> {
   const tab = await bAPI.tabs.get(tabId);
-  if (!tab.url || !/^https?:/i.test(tab.url)) {
+  if (!tab.url || !/^https?:/i.test(tab.url) || new URL(tab.url).origin !== origin) {
     return { ok: false, cookiesCleared: 0, storageCleared: false };
   }
 
   const url = new URL(tab.url);
-  const origin = url.origin;
 
   let cookiesCleared = 0;
   let storageCleared = false;
@@ -279,12 +294,11 @@ async function clearAll(tabId: number): Promise<ClearAllResponse> {
       if (!result) throw new Error('Cookie removal failed');
       cookiesCleared++;
     }
-    await bAPI.browsingData.remove(
-      { origins: [origin] },
-      { localStorage: true, indexedDB: true, cacheStorage: true, serviceWorkers: true, cache: true }
-    );
-    const response = await bAPI.tabs.sendMessage(tabId, { type: 'clearAllStorage', origin }, { frameId: 0 });
-    storageCleared = response?.ok === true;
+    const [browserData, frame] = await Promise.allSettled([
+      removeSiteData(url, tabId, false, storeId),
+      bAPI.tabs.sendMessage(tabId, { type: 'clearAllStorage', origin }, { frameId: 0 })
+    ]);
+    storageCleared = browserData.status === 'fulfilled' && frame.status === 'fulfilled' && frame.value?.ok === true;
   } catch (e) {
     console.warn('ConsentTheater: site cleanup incomplete', e);
   }
@@ -581,11 +595,11 @@ async function handleMessage(
     case 'getLiveCookies':
       return getLiveCookies(message.tabId, message.origin);
     case 'clearAll':
-      return clearAll(message.tabId);
+      return clearAll(message.tabId, message.origin);
 
     // GDPR test
     case 'runTest':
-      return startTest(message.tabId);
+      return startTest(message.tabId, message.origin);
     case 'getReport':
       return getReport(message.tabId);
     case 'getHar':
@@ -630,13 +644,14 @@ async function handleMessage(
 // GDPR TEST LIFECYCLE
 // =============================================================================
 
-async function startTest(tabId: number): Promise<TestResponse> {
+async function startTest(tabId: number, origin: string): Promise<TestResponse> {
   const tab = await bAPI.tabs.get(tabId);
   if (!tab.url || !/^https?:/i.test(tab.url)) {
     return { error: 'Only http(s) pages can be tested' };
   }
 
   const url = new URL(tab.url);
+  if (url.origin !== origin) return { error: 'The selected page changed. Start a new Test scan.' };
 
   const prev = tabStates.get(tabId);
   if (prev?.scanTimer) clearTimeout(prev.scanTimer);
@@ -651,10 +666,7 @@ async function startTest(tabId: number): Promise<TestResponse> {
   await setBadge(tabId, '...', '#6b7280');
 
   try {
-    await bAPI.browsingData.remove({ origins: [url.origin] }, {
-      cookies: true, localStorage: true, indexedDB: true,
-      cacheStorage: true, serviceWorkers: true, cache: true
-    });
+    state.cleanupWarning = await removeSiteData(url, tabId, true);
   } catch { state.cleanupWarning = CLEANUP_WARNING; }
   try {
     const reply = await bAPI.tabs.sendMessage(tabId, { type: 'clearSessionStorage', origin: url.origin }, { frameId: 0 });
@@ -706,7 +718,8 @@ async function getReport(tabId: number): Promise<ReportResponse> {
   // is only armed during a scan).
   if (!state || (state.phase === 'idle' && !state.report)) {
     const live = await buildLiveReport(tabId);
-    return { report: live, phase: state?.phase ?? 'idle' };
+    if (!live) return { report: null, error: 'Live report unavailable. The page or its cookies could not be read.' };
+    return { report: live, phase: 'idle' };
   }
 
   if (state.phase === 'testing' && Date.now() - state.scanStartedAt < SCAN_WINDOW_MS) {
@@ -729,58 +742,47 @@ async function getReport(tabId: number): Promise<ReportResponse> {
   return { report: state.report, phase: state.phase };
 }
 
-async function buildLiveReport(tabId: number): Promise<Report> {
-  let url: string | null = null;
-  let hostname: string | null = null;
-  let origin: string | null = null;
-  try {
-    const tab = await bAPI.tabs.get(tabId);
-    if (tab?.url && /^https?:/i.test(tab.url)) {
-      const u = new URL(tab.url);
-      url = tab.url;
-      hostname = u.hostname;
-      origin = u.origin;
-    }
-  } catch { /* tab may have been closed */ }
-
+async function buildLiveReport(tabId: number): Promise<Report | null> {
+  const tab = await bAPI.tabs.get(tabId).catch(() => null);
+  if (!tab?.url || !/^https?:/i.test(tab.url)) return null;
+  const { hostname, origin } = new URL(tab.url);
   const cookies: CapturedCookie[] = [];
   const requests: CapturedRequest[] = [];
 
-  if (url && hostname) {
-    try {
-      const storeId = await cookieStoreFor(tabId);
-      const raw = storeId === undefined ? [] : await bAPI.cookies.getAll({ url, storeId });
-      for (const c of raw) {
-        const match = matchCookie(trackerDB, c.name);
-        cookies.push({
-          name: c.name,
-          domain: c.domain,
-          company: match?.company,
-          service: match?.service,
-          category: match?.category,
-          consent_burden: match?.consent_burden ?? 'minimal',
-          ts: c.expirationDate ? c.expirationDate * 1000 : Date.now(),
-          beforeConsent: false
-        });
-      }
-    } catch { /* cookies API blocked for this URL */ }
+  try {
+    const storeId = await cookieStoreFor(tabId);
+    if (storeId === undefined) return null;
+    const raw = await bAPI.cookies.getAll({ url: tab.url, storeId });
+    for (const c of raw) {
+      const match = matchCookie(trackerDB, c.name);
+      cookies.push({
+        name: c.name,
+        domain: c.domain,
+        company: match?.company,
+        service: match?.service,
+        category: match?.category,
+        consent_burden: match?.consent_burden ?? 'minimal',
+        ts: c.expirationDate ? c.expirationDate * 1000 : Date.now(),
+        beforeConsent: false
+      });
+    }
+  } catch { return null; }
 
-    const counts = tabDomains.get(tabId);
-    if (counts) {
-      for (const [host] of counts) {
-        if (isSameOrSubdomain(host, hostname)) continue;
-        const match = matchDomain(trackerDB, host);
-        if (!match) continue;
-        requests.push({
-          hostname: host,
-          company: match.company,
-          service: match.service,
-          category: match.category,
-          consent_burden: match.consent_burden,
-          note: match.note,
-          beforeConsent: false
-        });
-      }
+  const counts = tabDomains.get(tabId);
+  if (counts) {
+    for (const [host] of counts) {
+      if (isSameOrSubdomain(host, hostname)) continue;
+      const match = matchDomain(trackerDB, host);
+      if (!match) continue;
+      requests.push({
+        hostname: host,
+        company: match.company,
+        service: match.service,
+        category: match.category,
+        consent_burden: match.consent_burden,
+        note: match.note,
+        beforeConsent: false
+      });
     }
   }
 

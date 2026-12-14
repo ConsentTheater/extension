@@ -20,13 +20,14 @@ it('clears the selected site without touching other sites, partitions or stores'
   const event = { addListener: vi.fn() };
   const onMessage = { addListener: vi.fn() };
   const removeData = vi.fn();
+  const getURL = vi.fn(() => 'chrome-extension://test/');
   vi.stubGlobal('chrome', {
     tabs: { get: async () => ({ url: origin }), onRemoved: event, onUpdated: event,
       sendMessage: async (_id: number, _msg: unknown, options: unknown) => {
         if (typeof options === 'function') options({ ok: true });
         return { ok: true };
       } },
-    runtime: { onMessage, sendMessage: async () => {} },
+    runtime: { onMessage, getURL, sendMessage: async () => {} },
     webRequest: { onBeforeRequest: event, onSendHeaders: event, onHeadersReceived: event,
       onResponseStarted: event, onCompleted: event, onErrorOccurred: event },
     browsingData: { remove: removeData },
@@ -45,15 +46,32 @@ it('clears the selected site without touching other sites, partitions or stores'
     }
   });
   await import('../src/background/background');
-  const clear = () => new Promise(resolve => onMessage.addListener.mock.calls[0][0]({ type: 'clearAll', tabId: 7 }, {}, resolve));
+  const send = (type: string, selected = origin) => new Promise(resolve =>
+    onMessage.addListener.mock.calls[0][0]({ type, tabId: 7, origin: selected }, {}, resolve));
+  const clear = () => send('clearAll');
   const storage = vi.spyOn(chrome.tabs, 'sendMessage');
-  vi.spyOn(chrome.cookies, 'getAll').mockRejectedValueOnce(new Error('firstPartyDomain is required'));
+  const getAll = vi.spyOn(chrome.cookies, 'getAll');
+  for (const stale of ['https://other.test', `http://${host}`, `${origin}:8443`]) {
+    expect(await send('clearAll', stale)).toMatchObject({ ok: false });
+    expect(await send('runTest', stale)).toMatchObject({ error: expect.any(String) });
+  }
+  expect(getAll).not.toHaveBeenCalled();
+  getAll.mockRejectedValueOnce(new Error('firstPartyDomain is required'));
+  expect(await send('getReport')).toMatchObject({ report: null, error: expect.stringMatching(/cookies/i) });
+  getAll.mockRejectedValueOnce(new Error('firstPartyDomain is required'));
   expect(await clear()).toEqual({ ok: false, cookiesCleared: 0, storageCleared: false });
   expect(removeData).not.toHaveBeenCalled();
   expect(storage).not.toHaveBeenCalled();
   const result = await clear();
   expect(jar).toEqual(keep);
   expect(result).toEqual({ ok: true, cookiesCleared: 3, storageCleared: true });
+  storage.mockClear();
+  removeData.mockRejectedValueOnce(new Error('Browser cleanup failed'));
+  expect(await clear()).toMatchObject({ ok: false });
+  expect(storage).toHaveBeenCalledWith(7, { type: 'clearAllStorage', origin }, { frameId: 0 });
+  getURL.mockReturnValue('moz-extension://test/');
+  expect(await clear()).toMatchObject({ ok: true });
+  expect(removeData).toHaveBeenLastCalledWith({ hostnames: [host], cookieStoreId: '1' }, { localStorage: true, indexedDB: true });
   storage.mockRejectedValueOnce(new Error('Content script unavailable'));
   expect(await clear()).toMatchObject({ ok: false, storageCleared: false });
   expect(removeData).toHaveBeenCalledWith({ origins: [origin] }, expect.not.objectContaining({ cookies: true }));

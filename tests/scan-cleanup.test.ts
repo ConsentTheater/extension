@@ -6,7 +6,7 @@ const origin = 'https://scan.example.test';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it.each(['clean', 'browser failure', 'storage blocked', 'storage retained', 'no content script'])('%s: records cleanup status before reload', async scenario => {
+it.each(['clean', 'firefox', 'browser failure', 'storage blocked', 'storage retained', 'no content script'])('%s: records cleanup status before reload', async scenario => {
   vi.resetModules();
   vi.useFakeTimers();
   const session = new Map([['previous-choice', 'reject']]);
@@ -32,7 +32,7 @@ it.each(['clean', 'browser failure', 'storage blocked', 'storage retained', 'no 
   const cached: Record<string, unknown> = {};
   const remove = vi.fn(async () => { if (scenario === 'browser failure') throw new Error('unavailable'); });
   vi.stubGlobal('chrome', {
-    runtime: { onMessage, sendMessage: vi.fn().mockResolvedValue(undefined) },
+    runtime: { onMessage, getURL: () => scenario === 'firefox' ? 'moz-extension://test/' : 'chrome-extension://test/', sendMessage: vi.fn().mockResolvedValue(undefined) },
     tabs: { get: async () => ({ url: origin }), reload, onUpdated: event, onRemoved: event,
       sendMessage: async (id: number, message: unknown, options: unknown) => {
         expect([id, options]).toEqual([7, { frameId: 0 }]);
@@ -41,7 +41,7 @@ it.each(['clean', 'browser failure', 'storage blocked', 'storage retained', 'no 
         onMessage.addListener.mock.calls[0][0](message, {}, reply);
         return reply.mock.calls[0]?.[0];
       } },
-    cookies: { onChanged: event }, browsingData: { remove },
+    cookies: { onChanged: event, getAllCookieStores: async () => [{ id: 'firefox-container-1', tabIds: [7] }] }, browsingData: { remove },
     storage: { session: { remove: vi.fn().mockResolvedValue(undefined),
       set: async (items: Record<string, unknown>) => Object.assign(cached, items), get: async () => cached } },
     webRequest: { onBeforeRequest, onCompleted, onSendHeaders: event, onHeadersReceived: event,
@@ -52,8 +52,13 @@ it.each(['clean', 'browser failure', 'storage blocked', 'storage retained', 'no 
   const send = <T>(type: string) => new Promise<T>(resolve => onMessage.addListener.mock.calls[1][0]({ type, tabId: 7, origin }, {}, resolve));
   const result = await send<TestResponse>('runTest');
   expect(result.ok).toBe(true);
-  expect(remove).toHaveBeenCalledWith({ origins: [origin] }, expect.objectContaining({ cookies: true }));
-  expect(reload.mock.results.map(call => call.value)).toEqual([!['clean', 'browser failure'].includes(scenario)]);
+  if (scenario === 'firefox') {
+    expect(remove).toHaveBeenCalledWith({ hostnames: ['scan.example.test'], cookieStoreId: 'firefox-container-1' },
+      { cookies: true, localStorage: true, indexedDB: true });
+  } else {
+    expect(remove).toHaveBeenCalledWith({ origins: [origin] }, expect.objectContaining({ cookies: true }));
+  }
+  expect(reload.mock.results.map(call => call.value)).toEqual([!['clean', 'firefox', 'browser failure'].includes(scenario)]);
   const request = { tabId: 7, requestId: '1', url: origin + '/pixel', method: 'GET', timeStamp: Date.now() };
   for (const [listener] of onBeforeRequest.addListener.mock.calls) listener(request);
   onCompleted.addListener.mock.calls[0][0](request);

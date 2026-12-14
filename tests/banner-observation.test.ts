@@ -49,7 +49,7 @@ it('allows the tested tab and its cross-origin frames, not a tab named in the pa
   const dispatch = (message: object, sender = {}) => new Promise(resolve => onMessage.addListener.mock.calls[0][0](message, sender, resolve));
   const query = { type: 'canObserveBanner', tabId: 7 };
   expect(await dispatch(query, { tab: { id: 7, url } })).toEqual({ ok: false });
-  expect(await dispatch({ type: 'runTest', tabId: 7 })).toMatchObject({ ok: true });
+  expect(await dispatch({ type: 'runTest', tabId: 7, origin: url })).toMatchObject({ ok: true });
   get.mockClear();
   expect(await dispatch(query, {})).toEqual({ ok: false });
   expect(await dispatch(query, { tab: { id: 7 } })).toEqual({ ok: false });

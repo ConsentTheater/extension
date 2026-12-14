@@ -124,12 +124,12 @@ export function ScanProvider({ children }: { children: ComponentChildren }) {
   }, [send]);
 
   const runTest = useCallback(async () => {
-    if (!tab?.id) return;
+    if (!tab?.id || !tab.url) return;
     const tabId = tab.id;
     setError(null);
     setStatus('testing');
     setPhase('testing');
-    const resp = await send<TestResponse>({ type: 'runTest', tabId });
+    const resp = await send<TestResponse>({ type: 'runTest', tabId, origin: new URL(tab.url).origin });
     if (resp?.error) {
       setError(resp.error);
       setStatus('error');
@@ -137,7 +137,7 @@ export function ScanProvider({ children }: { children: ComponentChildren }) {
       return;
     }
     pollUntilReport(tabId, resp?.scanWindowMs || 6000);
-  }, [tab?.id, send, pollUntilReport]);
+  }, [tab?.id, tab?.url, send, pollUntilReport]);
 
   const value = useMemo<ScanContextValue>(() => ({
     tab, status, phase, report, error, runTest

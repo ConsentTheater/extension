@@ -9,7 +9,7 @@ import { useLiveCookies } from '@/ui/hooks/useLiveCookies';
 import { useSettings } from '@/ui/hooks/useSettings';
 import { sanitizeHarLog } from '@/background/har-recorder';
 import { browserAPI } from '@/lib/browser-api';
-import type { LiveCookie, LiveTracker, StorageEntry, TestResponse } from '@/ui/types/messages';
+import type { LiveCookie, LiveTracker, StorageEntry, ReportResponse, TestResponse } from '@/ui/types/messages';
 import type { HarLog } from '@/lib/har-types';
 import type { ConsentBurden } from '@/lib/tracker-matcher';
 import { detectSuspiciousPattern, scanJsonValue, prettyJsonValue } from '@/lib/pattern-detector';
@@ -132,10 +132,8 @@ export function LiveView({ tabId, onSettingsOpen, url: pageUrl, supported }: { t
   const handleTest = async () => {
     setTesting(true);
     try {
-      const [tab] = await browserAPI.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) { setTesting(false); return; }
-
-      const result: TestResponse | undefined = await browserAPI.runtime.sendMessage({ type: 'runTest', tabId: tab.id });
+      if (tabId === undefined || !pageUrl) { setTesting(false); return; }
+      const result: TestResponse | undefined = await browserAPI.runtime.sendMessage({ type: 'runTest', tabId, origin: new URL(pageUrl).origin });
       if (!result?.ok) throw new Error(result?.error || 'The scan could not start.');
 
       // Refresh the live cookie/tracker lists periodically while the scan window
@@ -156,19 +154,13 @@ export function LiveView({ tabId, onSettingsOpen, url: pageUrl, supported }: { t
 
   const handleCopyReport = async () => {
     try {
-      const [tab] = await browserAPI.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) return;
-      const res = await new Promise<{ report?: { stats?: Record<string, unknown> } }>((resolve) => {
-        browserAPI.runtime.sendMessage({ type: 'getReport', tabId: tab.id }, (r) => {
-          void browserAPI.runtime.lastError;
-          resolve(r || {});
-        });
-      });
-      if (!res.report) return;
+      if (tabId === undefined) return;
+      const res: ReportResponse = await browserAPI.runtime.sendMessage({ type: 'getReport', tabId });
+      if (!res?.report) return showToast('warning', res?.error || 'No report available.');
       await navigator.clipboard.writeText(JSON.stringify(res.report, null, 2));
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch (e) { console.error('copy failed', e); }
+    } catch { showToast('warning', 'Could not copy the report.'); }
   };
 
   const handleExportPdf = async () => {
@@ -215,10 +207,10 @@ export function LiveView({ tabId, onSettingsOpen, url: pageUrl, supported }: { t
   };
 
   const handleClearAll = async () => {
-    if (cookiesUnavailable || tabId === undefined) return;
+    if (cookiesUnavailable || tabId === undefined || !pageUrl) return;
     setClearing(true);
     try {
-      const result = await browserAPI.runtime.sendMessage({ type: 'clearAll', tabId });
+      const result = await browserAPI.runtime.sendMessage({ type: 'clearAll', tabId, origin: new URL(pageUrl).origin });
       if (!result?.ok) showToast('warning', 'Some cookies or site data may remain.');
     } catch {
       showToast('warning', 'Could not confirm that site data was cleared.');
