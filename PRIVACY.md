@@ -66,7 +66,7 @@ intact. Review any report or HAR before sharing it.
 
 | Permission | What it does |
 | --- | --- |
-| `cookies` | Read cookies for Live and observe cookie changes during a Test. Clear uses this permission to remove site cookies. |
+| `cookies` | Read cookies and refresh Live when they change. Record cookie activity during a Test. Clear uses this permission to remove site cookies. |
 | `storage` | Remember your welcome-screen choice and settings, and keep the Test HAR in session storage. |
 | `tabs` | Identify the selected page, reload it for Test and open the print report. |
 | `webRequest` | Count hosts for Live and record network traffic during a Test. |

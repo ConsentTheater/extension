@@ -10,7 +10,7 @@ afterEach(() => vi.unstubAllGlobals());
 it('counts hosts only for the open inspector and never asks for the whole cookie jar', async () => {
   vi.resetModules();
   const event = () => ({ addListener: vi.fn() });
-  const onConnect = event(), onMessage = event(), onBeforeRequest = event(), onCommitted = event();
+  const onConnect = event(), onMessage = event(), onBeforeRequest = event(), onCommitted = event(), onChanged = event();
   const getAll = vi.fn(async (query: { domain?: string }) => query.domain === 'observed.test' ? [
     { name: 'allowed', value: 'sample', domain: '.observed.test', path: '/' },
     { name: 'unrelated', value: 'sample', domain: 'other.observed.test', path: '/' }
@@ -24,7 +24,7 @@ it('counts hosts only for the open inspector and never asks for the whole cookie
     runtime: { onConnect, onMessage, sendMessage: notify, getURL: (p: string) => `chrome-extension://test/${p}` },
     tabs: { get: async () => ({ url: page }), sendMessage, onRemoved: event(), onUpdated: event() },
     webNavigation: { onBeforeNavigate: event(), onCommitted },
-    cookies: { getAll, getAllCookieStores: async () => [{ id: 'selected', tabIds: [7, 8] }], onChanged: event() },
+    cookies: { getAll, getAllCookieStores: async () => [{ id: 'selected', tabIds: [7, 8] }], onChanged },
     webRequest: { onBeforeRequest, onSendHeaders: event(), onHeadersReceived: event(), onResponseStarted: event(), onCompleted: event(), onErrorOccurred: event() }
   });
   await import('../src/background/background');
@@ -52,7 +52,19 @@ it('counts hosts only for the open inspector and never asks for the whole cookie
     expect(query).toMatchObject({ storeId: 'selected' });
     expect('domain' in query || 'url' in query).toBe(true);
   }
-  close(); notify.mockClear(); hit(7, 'after-close.test');
+  const change = (domain: string, removed = false, storeId = 'selected') =>
+    onChanged.addListener.mock.calls[0][0]({ removed, cookie: { domain, storeId } });
+  notify.mockClear();
+  change('other-tab.test');
+  change('page.example.test', false, 'other');
+  expect(notify).not.toHaveBeenCalled();
+  change('.example.test');
+  change('observed.test', true);
+  expect(notify.mock.calls).toEqual(Array(2).fill([{ type: 'cookiesChanged', tabId: 7 }]));
+  close();
+  notify.mockClear();
+  change('page.example.test');
+  hit(7, 'after-close.test');
   expect(notify).not.toHaveBeenCalled();
   open();
   expect((await inspect(7)).trackers.map(t => t.hostname)).toEqual(['preloaded.test']);

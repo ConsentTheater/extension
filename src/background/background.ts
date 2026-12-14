@@ -97,7 +97,7 @@ function newTabState(): TabState {
 const tabStates = new Map<number, TabState>();
 
 const tabDomains = new Map<number, Map<string, number>>();
-const liveViews = new Map<number, number>();
+const liveViews = new Map<number, { count: number; hostname: string; storeId?: string }>();
 
 function releaseDomains(tabId: number) {
   const state = tabStates.get(tabId);
@@ -109,10 +109,11 @@ bAPI.runtime.onConnect?.addListener(port => {
   const match = /^ct-live:(\d+)$/.exec(port.name);
   if (!match) return;
   const tabId = Number(match[1]);
-  liveViews.set(tabId, (liveViews.get(tabId) ?? 0) + 1);
+  const view = liveViews.get(tabId) ?? { count: 0, hostname: '' };
+  view.count++;
+  liveViews.set(tabId, view);
   port.onDisconnect.addListener(() => {
-    const remaining = (liveViews.get(tabId) ?? 1) - 1;
-    if (remaining) liveViews.set(tabId, remaining); else liveViews.delete(tabId);
+    if (--view.count === 0) liveViews.delete(tabId);
     releaseDomains(tabId);
   });
 });
@@ -147,7 +148,8 @@ async function getLiveCookies(tabId: number, origin: string): Promise<LiveCookie
   const hostname = url.hostname;
 
   const counts = tabDomains.get(tabId) ?? new Map<string, number>();
-  if (liveViews.has(tabId)) tabDomains.set(tabId, counts);
+  const view = liveViews.get(tabId);
+  if (view) tabDomains.set(tabId, counts);
   try {
     const data = await bAPI.tabs.sendMessage(tabId, { type: 'getResourceDomains', origin: url.origin }, { frameId: 0 });
     for (const host of data?.resourceDomains ?? []) {
@@ -162,6 +164,7 @@ async function getLiveCookies(tabId: number, origin: string): Promise<LiveCookie
     if (!seen.has(key)) { seen.add(key); allRaw.push(c); }
   };
   const storeId = await cookieStoreFor(tabId);
+  if (view && tabDomains.get(tabId) === counts) Object.assign(view, { hostname, storeId });
   if (storeId !== undefined) {
     (await bAPI.cookies.getAll({ storeId, url: tab.url })).forEach(addCookie);
     for (const domain of new Set([hostname, ...counts.keys()])) {
@@ -457,12 +460,19 @@ function isCookieAttributableToTab(cookieDomain: string, tabId: number, state: T
 }
 
 bAPI.cookies.onChanged.addListener((changeInfo) => {
+  if (!liveViews.size && !tabStates.size) return;
+  const cookie = changeInfo.cookie;
+  const domain = cookie.domain.replace(/^\./, '');
+  for (const [tabId, view] of liveViews) {
+    if (view.storeId !== cookie.storeId) continue;
+    if (isSameOrSubdomain(view.hostname, domain) || tabDomains.get(tabId)?.has(domain)) {
+      pushToSidebar({ type: 'cookiesChanged', tabId });
+    }
+  }
   if (changeInfo.removed) return;
   for (const [tabId, state] of tabStates) {
     if (!isCapturing(state) || !state.hostname) continue;
-    const cookie = changeInfo.cookie;
-    if (!isCookieAttributableToTab(cookie.domain.replace(/^\./, ''), tabId, state)) continue;
-    if (liveViews.has(tabId)) pushToSidebar({ type: 'cookiesChanged', tabId });
+    if (!isCookieAttributableToTab(domain, tabId, state)) continue;
 
     const match = matchCookie(trackerDB, cookie.name);
     if (!match) continue;
