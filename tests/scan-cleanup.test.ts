@@ -4,10 +4,11 @@ import type { HarLog } from '../src/lib/har-types';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it.each(['clean', 'firefox', 'browser failure', 'storage blocked', 'storage retained', 'no content script'])('%s: records cleanup status before reload', async scenario => {
+it.each(['clean', 'firefox', 'firefox isolation', 'browser failure', 'storage blocked', 'storage retained', 'no content script'])('%s: records cleanup status before reload', async scenario => {
   vi.resetModules();
   vi.useFakeTimers();
-  const origin = scenario === 'firefox' ? 'https://scan.example.test:8443' : 'https://scan.example.test';
+  const firefox = scenario.startsWith('firefox');
+  const origin = firefox ? 'https://scan.example.test:8443' : 'https://scan.example.test';
   const session = new Map([['previous-choice', 'reject']]);
   const sessionStorage = {
     clear() {
@@ -35,7 +36,7 @@ it.each(['clean', 'firefox', 'browser failure', 'storage blocked', 'storage reta
   const cookie = { name: 'consent', domain: 'scan.example.test', path: '/account', hostOnly: true, secure: true, storeId, partitionKey: null };
   const removeCookie = vi.fn().mockResolvedValue(cookie);
   vi.stubGlobal('chrome', {
-    runtime: { onMessage, getURL: () => scenario === 'firefox' ? 'moz-extension://test/' : 'chrome-extension://test/', sendMessage: vi.fn().mockResolvedValue(undefined) },
+    runtime: { onMessage, getURL: () => firefox ? 'moz-extension://test/' : 'chrome-extension://test/', sendMessage: vi.fn().mockResolvedValue(undefined) },
     tabs: { get: async () => ({ url: origin }), reload, onUpdated: event, onRemoved: event,
       sendMessage: async (id: number, message: unknown, options: unknown) => {
         expect([id, options]).toEqual([7, { frameId: 0 }]);
@@ -45,8 +46,10 @@ it.each(['clean', 'firefox', 'browser failure', 'storage blocked', 'storage reta
         return reply.mock.calls[0]?.[0];
       } },
     cookies: { onChanged: event, getAllCookieStores: async () => [{ id: storeId, tabIds: [7] }],
-      getAll: async (query: chrome.cookies.GetAllDetails) =>
-        query.storeId === storeId && query.domain === cookie.domain ? [cookie] : [],
+      getAll: async (query: chrome.cookies.GetAllDetails) => {
+        if (scenario === 'firefox isolation') throw new Error('firstPartyDomain is required');
+        return query.storeId === storeId && query.domain === cookie.domain ? [cookie] : [];
+      },
       remove: removeCookie }, browsingData: { remove },
     storage: { session: { remove: vi.fn().mockResolvedValue(undefined),
       set: async (items: Record<string, unknown>) => Object.assign(cached, items), get: async () => cached } },
@@ -58,14 +61,19 @@ it.each(['clean', 'firefox', 'browser failure', 'storage blocked', 'storage reta
   const send = <T>(type: string) => new Promise<T>(resolve => onMessage.addListener.mock.calls[1][0]({ type, tabId: 7, origin }, {}, resolve));
   const result = await send<TestResponse>('runTest');
   expect(result.ok).toBe(true);
-  if (scenario === 'firefox') {
+  if (firefox) {
     expect(remove).not.toHaveBeenCalled();
-    expect(removeCookie).toHaveBeenCalledExactlyOnceWith({ url: 'https://scan.example.test/account', name: cookie.name, storeId, partitionKey: undefined });
+    if (scenario === 'firefox isolation') {
+      expect(removeCookie).not.toHaveBeenCalled();
+      expect(result.cleanupWarning).toMatch(/could not confirm cookie cleanup/i);
+    } else {
+      expect(removeCookie).toHaveBeenCalledExactlyOnceWith({ url: 'https://scan.example.test/account', name: cookie.name, storeId, partitionKey: undefined });
+    }
     expect(localStorage.clear).toHaveBeenCalledOnce();
   } else {
     expect(remove).toHaveBeenCalledWith({ origins: [origin] }, expect.objectContaining({ cookies: true }));
   }
-  expect(reload.mock.results.map(call => call.value)).toEqual([!['clean', 'firefox', 'browser failure'].includes(scenario)]);
+  expect(reload.mock.results.map(call => call.value)).toEqual([!firefox && !['clean', 'browser failure'].includes(scenario)]);
   const request = { tabId: 7, requestId: '1', url: origin + '/pixel', method: 'GET', timeStamp: Date.now() };
   for (const [listener] of onBeforeRequest.addListener.mock.calls) listener(request);
   onCompleted.addListener.mock.calls[0][0](request);

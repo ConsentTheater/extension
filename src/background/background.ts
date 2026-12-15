@@ -670,14 +670,14 @@ async function startTest(tabId: number, origin: string): Promise<TestResponse> {
   const firefox = isFirefox();
   try {
     if (firefox) {
-      state.cleanupWarning = CLEANUP_WARNING;
-      await removeSiteCookies(tabId, url);
+      const { ok } = await removeSiteCookies(tabId, url);
+      state.cleanupWarning = ok ? CLEANUP_WARNING : `Could not confirm cookie cleanup. ${CLEANUP_WARNING}`;
     } else await removeSiteData(origin, true);
   } catch { state.cleanupWarning = CLEANUP_WARNING; }
   try {
     const reply = await bAPI.tabs.sendMessage(tabId, { type: firefox ? 'clearAllStorage' : 'clearSessionStorage', origin }, { frameId: 0 });
-    if (reply?.ok !== true) state.cleanupWarning = CLEANUP_WARNING;
-  } catch { state.cleanupWarning = CLEANUP_WARNING; }
+    if (reply?.ok !== true) state.cleanupWarning ??= CLEANUP_WARNING;
+  } catch { state.cleanupWarning ??= CLEANUP_WARNING; }
 
   const current = await bAPI.tabs.get(tabId);
   if (tabStates.get(tabId) !== state || state.origin !== url.origin || !current.url || new URL(current.url).origin !== url.origin) {
