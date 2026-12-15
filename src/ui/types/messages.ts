@@ -11,22 +11,24 @@ export type TestPhase = 'idle' | 'testing' | 'reporting' | 'monitoring';
 
 export type ExtensionMessage =
   // Live inspector
-  | { type: 'getLiveCookies'; tabId: number }
-  | { type: 'getStorage'; }
-  | { type: 'clearAll'; tabId: number }
+  | { type: 'getLiveCookies'; tabId: number; origin: string }
+  | { type: 'getStorage'; origin: string }
+  | { type: 'getResourceDomains'; origin: string }
+  | { type: 'clearAll'; tabId: number; origin: string }
   | { type: 'cookiesChanged'; tabId: number }
   // Playbill metadata
   | { type: 'getDbStats' }
   // GDPR test
-  | { type: 'runTest'; tabId: number }
+  | { type: 'runTest'; tabId: number; origin: string }
   | { type: 'getState'; tabId: number }
   | { type: 'getReport'; tabId: number }
   | { type: 'getHar'; tabId: number; origin: string }
   // Content script → background
+  | { type: 'canObserveBanner' }
   | { type: 'bannerDetected'; banner: ObservedBanner }
   | { type: 'consentResolved'; action: ConsentAction }
   // Content script → sidebar (storage data)
-  | { type: 'storageData'; localStorage: StorageEntry[]; sessionStorage: StorageEntry[]; resourceDomains: string[] }
+  | { type: 'storageData'; localStorage: StorageEntry[]; sessionStorage: StorageEntry[] }
   // Background → sidebar
   | { type: 'reportReady'; tabId: number }
   | { type: 'reportUpdated'; tabId: number };
@@ -96,6 +98,7 @@ export interface LiveTracker {
 
 /** Live inspector response — all cookies for the current tab's site. */
 export interface LiveCookiesResponse {
+  cookiesUnavailable?: boolean;
   cookies: LiveCookie[];
   trackers: LiveTracker[];
   url: string;
@@ -166,6 +169,7 @@ export interface TestResponse {
 }
 
 export interface ReportResponse {
+  error?: string;
   report: Report | null;
   phase?: TestPhase;
 }

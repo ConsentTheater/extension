@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Live reads cookies for the selected site and contacted hosts, and drops host counts when you leave Live unless a Test is running. The welcome screen and privacy policy explain storage previews and report retention.
 - Using Clear in the sidebar no longer signs you out of unrelated sites.
+- On Firefox, Clear and Test leave storage for other origins alone. Test still warns that some site data may remain.
 - HAR export checks that the capture belongs to the selected site, even after the background worker restarts.
 - Test clears the tab's session storage before reloading. If cleanup is incomplete, the scan report and HAR carry a warning.
 - The domain badge now shows the highest consent burden listed in Playbill. A suspected identifier no longer changes a WordPress consent cookie from `minimal` to `required` in the domain summary.

@@ -13,7 +13,7 @@ export function ConsentView({ onAccept }: { onAccept: () => void }) {
           <div className="text-center">
             <img src="../assets/icons/icon-128.png" alt="ConsentTheater" className="w-16 h-16 mx-auto" />
             <h1 className="font-display text-lg font-bold mt-2">ConsentTheater</h1>
-            <p className="text-xs text-muted-foreground mt-1">See what a site is really tracking — in plain language</p>
+            <p className="text-xs text-muted-foreground mt-1">See which cookies and trackers a site uses</p>
           </div>
 
           <Separator />
@@ -21,7 +21,7 @@ export function ConsentView({ onAccept }: { onAccept: () => void }) {
           <div className="space-y-3">
             <h2 className="text-sm font-semibold">Before you start</h2>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              ConsentTheater shows you what a website is really doing with your data — which cookies it drops, which trackers it loads, and whether any of that happens before you click Accept. To do that, it needs permission to peek at the website's cookies and storage in your browser.
+              When you continue, Live opens and starts inspecting the selected tab. You don't need to click Test. Live reads data without clearing it.
             </p>
           </div>
 
@@ -29,20 +29,20 @@ export function ConsentView({ onAccept }: { onAccept: () => void }) {
             <CardContent className="p-3 space-y-3">
               <PermissionRow
                 icon={<Eye size={16} />}
-                title="Read the cookies a site sets"
-                description="Cookies are tiny files websites use to remember things — or to track you. ConsentTheater reads them so it can tell you which are tracking you and which aren't."
+                title="Cookies and contacted hosts"
+                description="Live requests cookies for the site and hosts it contacted, including login cookies. The browser may also return cookies for other subdomains. Live filters those out before showing results. Live drops the tab's host counts when you switch tabs or leave Live, unless a Test is running there."
               />
               <Separator />
               <PermissionRow
                 icon={<Cookie size={16} />}
-                title="Read the site's stored data"
-                description="Many trackers hide in other storage spots (localStorage, sessionStorage) instead of cookies. ConsentTheater checks there too, so nothing sneaks past."
+                title="Storage previews"
+                description="Live reads each localStorage and sessionStorage key and its full value to measure its length. It keeps a preview of up to 500 UTF-16 code units until you switch tabs or leave Live. It does not read IndexedDB records."
               />
               <Separator />
               <PermissionRow
                 icon={<Trash size={16} />}
-                title="Clear the site's cookies and stored data"
-                description="To give you a clean result, ConsentTheater wipes the website's cookies and stored data before each scan. This only touches data that belongs to the website — your files, downloads, passwords, and anything else on your computer stay exactly where they are."
+                title="Test and Clear can sign you out"
+                description="Both ask the browser to clear site data. Test also reloads the tab and checks banner text, cookie activity and network requests. Monitoring continues after the first snapshot, even with the sidebar closed. Close the tested tab to stop it."
               />
             </CardContent>
           </Card>
@@ -52,10 +52,11 @@ export function ConsentView({ onAccept }: { onAccept: () => void }) {
               <div className="flex items-start gap-2">
                 <ShieldCheck size={16} className="text-link mt-0.5 shrink-0" />
                 <div>
-                  <p className="text-xs font-semibold">No analytics. No telemetry. No data collection.</p>
+                  <p className="text-xs font-semibold">Where the results go</p>
                   <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">
-                    ConsentTheater doesn't collect, store, or send your browsing data anywhere. Everything runs inside your browser. No servers, no tracking pixels, no usage stats. Zero.
+                    The extension doesn't upload results. A Test can keep its raw network trace in browser session storage. Copy writes to your clipboard, PDF opens a report tab, and HAR downloads a file. Review exports before sharing.
                   </p>
+                  <a href="https://consenttheater.org/extension/privacy/" target="_blank" rel="noopener" className="inline-block mt-1 text-[11px] text-link hover:underline">Read the extension privacy policy</a>
                 </div>
               </div>
             </CardContent>
@@ -68,7 +69,7 @@ export function ConsentView({ onAccept }: { onAccept: () => void }) {
                 <div>
                   <p className="text-xs font-semibold">Free and open source</p>
                   <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">
-                    ConsentTheater is free software under the AGPL-3.0 license. Every line of code is public and anyone can read it — we have nothing to hide.
+                    The source code is public under the AGPL-3.0-or-later license.
                   </p>
                   <a
                     href="https://codeberg.org/ConsentTheater/extension"

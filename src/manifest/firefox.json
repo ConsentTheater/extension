@@ -42,8 +42,7 @@
     "storage",
     "tabs",
     "webRequest",
-    "webNavigation",
-    "browsingData"
+    "webNavigation"
   ],
   "host_permissions": [
     "<all_urls>"

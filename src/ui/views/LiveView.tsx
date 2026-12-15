@@ -9,7 +9,7 @@ import { useLiveCookies } from '@/ui/hooks/useLiveCookies';
 import { useSettings } from '@/ui/hooks/useSettings';
 import { sanitizeHarLog } from '@/background/har-recorder';
 import { browserAPI } from '@/lib/browser-api';
-import type { LiveCookie, LiveTracker, StorageEntry, TestResponse } from '@/ui/types/messages';
+import type { LiveCookie, LiveTracker, StorageEntry, ReportResponse, TestResponse } from '@/ui/types/messages';
 import type { HarLog } from '@/lib/har-types';
 import type { ConsentBurden } from '@/lib/tracker-matcher';
 import { detectSuspiciousPattern, scanJsonValue, prettyJsonValue } from '@/lib/pattern-detector';
@@ -57,8 +57,8 @@ function formatLifetime(expirationDate?: number): string | null {
   return `${(diff / 31536000).toFixed(1)} years`;
 }
 
-export function LiveView({ onSettingsOpen, url: pageUrl, supported }: { onSettingsOpen: () => void; url?: string; supported: boolean }) {
-  const { cookies, trackers, localStorage, sessionStorage, hostname, loading, error, refresh } = useLiveCookies();
+export function LiveView({ tabId, onSettingsOpen, url: pageUrl, supported }: { tabId?: number; onSettingsOpen: () => void; url?: string; supported: boolean }) {
+  const { cookies, cookiesUnavailable, trackers, localStorage, sessionStorage, hostname, loading, error, refresh } = useLiveCookies(tabId, pageUrl);
   const { settings } = useSettings();
   const [clearing, setClearing] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -132,10 +132,8 @@ export function LiveView({ onSettingsOpen, url: pageUrl, supported }: { onSettin
   const handleTest = async () => {
     setTesting(true);
     try {
-      const [tab] = await browserAPI.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) { setTesting(false); return; }
-
-      const result: TestResponse | undefined = await browserAPI.runtime.sendMessage({ type: 'runTest', tabId: tab.id });
+      if (tabId === undefined || !pageUrl) { setTesting(false); return; }
+      const result: TestResponse | undefined = await browserAPI.runtime.sendMessage({ type: 'runTest', tabId, origin: new URL(pageUrl).origin });
       if (!result?.ok) throw new Error(result?.error || 'The scan could not start.');
 
       // Refresh the live cookie/tracker lists periodically while the scan window
@@ -156,19 +154,13 @@ export function LiveView({ onSettingsOpen, url: pageUrl, supported }: { onSettin
 
   const handleCopyReport = async () => {
     try {
-      const [tab] = await browserAPI.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) return;
-      const res = await new Promise<{ report?: { stats?: Record<string, unknown> } }>((resolve) => {
-        browserAPI.runtime.sendMessage({ type: 'getReport', tabId: tab.id }, (r) => {
-          void browserAPI.runtime.lastError;
-          resolve(r || {});
-        });
-      });
-      if (!res.report) return;
+      if (tabId === undefined) return;
+      const res: ReportResponse = await browserAPI.runtime.sendMessage({ type: 'getReport', tabId });
+      if (!res?.report) return showToast('warning', res?.error || 'No report available.');
       await navigator.clipboard.writeText(JSON.stringify(res.report, null, 2));
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch (e) { console.error('copy failed', e); }
+    } catch { showToast('warning', 'Could not copy the report.'); }
   };
 
   const handleExportPdf = async () => {
@@ -215,25 +207,16 @@ export function LiveView({ onSettingsOpen, url: pageUrl, supported }: { onSettin
   };
 
   const handleClearAll = async () => {
+    if (cookiesUnavailable || tabId === undefined || !pageUrl) return;
     setClearing(true);
     try {
-      const [tab] = await browserAPI.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) { setClearing(false); return; }
-
-      await new Promise<void>((resolve) => {
-        browserAPI.runtime.sendMessage({ type: 'clearAll', tabId: tab.id }, () => {
-          void browserAPI.runtime.lastError;
-          resolve();
-        });
-      });
-
-      // Wait for deletion to propagate, then refresh
-      setTimeout(() => {
-        refresh();
-        setTimeout(() => { setClearing(false); refresh(); }, 800);
-      }, 500);
+      const result = await browserAPI.runtime.sendMessage({ type: 'clearAll', tabId, origin: new URL(pageUrl).origin });
+      if (!result?.ok) showToast('warning', 'Some cookies or site data may remain.');
     } catch {
+      showToast('warning', 'Could not confirm that site data was cleared.');
+    } finally {
       setClearing(false);
+      void refresh();
     }
   };
 
@@ -247,7 +230,7 @@ export function LiveView({ onSettingsOpen, url: pageUrl, supported }: { onSettin
             <Flask size={14} />
             {testing ? 'Testing...' : 'Test'}
           </Button>
-          <Button variant="outline" size="sm" onClick={handleClearAll} disabled={clearing || testing} className="flex-1 h-8 text-xs">
+          <Button variant="outline" size="sm" onClick={handleClearAll} disabled={cookiesUnavailable || clearing || testing} className="flex-1 h-8 text-xs">
             <Trash size={14} />
             {clearing ? 'Clearing...' : 'Clear'}
           </Button>
@@ -269,7 +252,7 @@ export function LiveView({ onSettingsOpen, url: pageUrl, supported }: { onSettin
 
         {/* Summary */}
         <div className="flex flex-wrap gap-x-3 gap-y-0.5 px-4 pt-1 pb-2 text-xs text-muted-foreground">
-          <span><span className="font-mono font-semibold text-foreground">{cookies.length}</span> cookies</span>
+          <span><span className="font-mono font-semibold text-foreground">{cookiesUnavailable ? '—' : cookies.length}</span> cookies</span>
           {thirdPartyCookies.length > 0 && (
             <span><span className="font-mono font-semibold text-warning">{thirdPartyCookies.length}</span> third-party</span>
           )}
@@ -317,7 +300,9 @@ export function LiveView({ onSettingsOpen, url: pageUrl, supported }: { onSettin
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
             Cookies by domain
           </h3>
-          {domainGroups.length === 0 ? (
+          {cookiesUnavailable ? (
+            <p role="status" className="text-xs text-muted-foreground">Clear is disabled because the browser couldn’t provide cookies for this tab.</p>
+          ) : domainGroups.length === 0 ? (
             <Card>
               <CardContent className="p-4 text-center">
                 <ShieldCheck size={22} weight="duotone" className="mx-auto mb-2 text-green-600" />

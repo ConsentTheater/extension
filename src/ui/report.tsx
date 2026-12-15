@@ -22,7 +22,7 @@ function ReportPage() {
     browserAPI.runtime.sendMessage({ type: 'getReport', tabId }, (res: ReportResponse | undefined) => {
       void browserAPI.runtime.lastError;
       if (!res?.report) {
-        setError('No report available. The original tab may have been closed or the scan was never started.');
+        setError(res?.error || 'No report available. The original tab may have been closed or the scan was never started.');
         setLoading(false);
         return;
       }
