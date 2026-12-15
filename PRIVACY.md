@@ -27,7 +27,9 @@ a browsing history kept by the extension.
 
 Test asks the browser to clear site data and reload the tab. Clear asks it to remove site data
 without starting a Test. Both can sign you out or erase unsaved work on the site. Opening Live
-alone does not clear anything.
+alone does not clear anything. On Firefox, both actions target site cookies in the selected tab's
+cookie store and clear local and session storage in its top-level page. They leave IndexedDB,
+caches and service workers untouched.
 
 During a Test, the extension looks for consent banners, reads their text and button labels,
 and records a banner choice if it recognizes your click. It observes cookies and network
@@ -67,12 +69,12 @@ intact. Review any report or HAR before sharing it.
 
 | Permission | What it does |
 | --- | --- |
-| `cookies` | Read cookies and refresh Live when they change. Record cookie activity during a Test. Clear uses this permission to remove site cookies. |
+| `cookies` | Read cookies and refresh Live when they change. Record cookie activity during a Test. Clear and Firefox Test use this permission to remove site cookies. |
 | `storage` | Remember your welcome-screen choice and settings, and keep the Test HAR in session storage. |
 | `tabs` | Identify the selected page, reload it for Test and open the print report. |
 | `webRequest` | Count hosts for Live and record network traffic during a Test. |
 | `webNavigation` | Reset host counts when the tab navigates. |
-| `browsingData` | Remove site data such as cookies, local storage, IndexedDB, caches and service workers when you choose Test or Clear. |
+| `browsingData` | On Chrome, remove site data such as cookies, local storage, IndexedDB, caches and service workers when you choose Test or Clear. |
 | `sidePanel` (Chrome), `sidebar_action` (Firefox) | Open the sidebar from the toolbar. |
 | `<all_urls>` | Allow Live and Test to work on the sites you choose. The browser can deliver events from other tabs; the extension does not keep host counts for tabs without an open Live view or an active Test. |
 

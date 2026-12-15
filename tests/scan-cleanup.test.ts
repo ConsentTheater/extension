@@ -2,13 +2,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { Report, TestResponse } from '../src/ui/types/messages';
 import type { HarLog } from '../src/lib/har-types';
 
-const origin = 'https://scan.example.test';
-
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it.each(['clean', 'firefox', 'browser failure', 'storage blocked', 'storage retained', 'no content script'])('%s: records cleanup status before reload', async scenario => {
   vi.resetModules();
   vi.useFakeTimers();
+  const origin = scenario === 'firefox' ? 'https://scan.example.test:8443' : 'https://scan.example.test';
   const session = new Map([['previous-choice', 'reject']]);
   const sessionStorage = {
     clear() {
@@ -17,7 +16,8 @@ it.each(['clean', 'firefox', 'browser failure', 'storage blocked', 'storage reta
     },
     get length() { return session.size; }
   };
-  const page = { sessionStorage, get top() { return this; } };
+  const localStorage = { clear: vi.fn() };
+  const page = { localStorage, sessionStorage, get top() { return this; } };
   vi.stubGlobal('window', page);
   vi.stubGlobal('location', new URL(origin));
   vi.stubGlobal('document', { readyState: 'loading', addEventListener: vi.fn() });
@@ -31,6 +31,9 @@ it.each(['clean', 'firefox', 'browser failure', 'storage blocked', 'storage reta
   const reload = vi.fn(() => session.has('previous-choice'));
   const cached: Record<string, unknown> = {};
   const remove = vi.fn(async () => { if (scenario === 'browser failure') throw new Error('unavailable'); });
+  const storeId = 'firefox-container-1';
+  const cookie = { name: 'consent', domain: 'scan.example.test', path: '/account', hostOnly: true, secure: true, storeId, partitionKey: null };
+  const removeCookie = vi.fn().mockResolvedValue(cookie);
   vi.stubGlobal('chrome', {
     runtime: { onMessage, getURL: () => scenario === 'firefox' ? 'moz-extension://test/' : 'chrome-extension://test/', sendMessage: vi.fn().mockResolvedValue(undefined) },
     tabs: { get: async () => ({ url: origin }), reload, onUpdated: event, onRemoved: event,
@@ -41,7 +44,10 @@ it.each(['clean', 'firefox', 'browser failure', 'storage blocked', 'storage reta
         onMessage.addListener.mock.calls[0][0](message, {}, reply);
         return reply.mock.calls[0]?.[0];
       } },
-    cookies: { onChanged: event, getAllCookieStores: async () => [{ id: 'firefox-container-1', tabIds: [7] }] }, browsingData: { remove },
+    cookies: { onChanged: event, getAllCookieStores: async () => [{ id: storeId, tabIds: [7] }],
+      getAll: async (query: chrome.cookies.GetAllDetails) =>
+        query.storeId === storeId && query.domain === cookie.domain ? [cookie] : [],
+      remove: removeCookie }, browsingData: { remove },
     storage: { session: { remove: vi.fn().mockResolvedValue(undefined),
       set: async (items: Record<string, unknown>) => Object.assign(cached, items), get: async () => cached } },
     webRequest: { onBeforeRequest, onCompleted, onSendHeaders: event, onHeadersReceived: event,
@@ -53,8 +59,9 @@ it.each(['clean', 'firefox', 'browser failure', 'storage blocked', 'storage reta
   const result = await send<TestResponse>('runTest');
   expect(result.ok).toBe(true);
   if (scenario === 'firefox') {
-    expect(remove).toHaveBeenCalledWith({ hostnames: ['scan.example.test'], cookieStoreId: 'firefox-container-1' },
-      { cookies: true, localStorage: true, indexedDB: true });
+    expect(remove).not.toHaveBeenCalled();
+    expect(removeCookie).toHaveBeenCalledExactlyOnceWith({ url: 'https://scan.example.test/account', name: cookie.name, storeId, partitionKey: undefined });
+    expect(localStorage.clear).toHaveBeenCalledOnce();
   } else {
     expect(remove).toHaveBeenCalledWith({ origins: [origin] }, expect.objectContaining({ cookies: true }));
   }

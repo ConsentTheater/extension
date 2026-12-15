@@ -249,38 +249,26 @@ function buildLiveTrackers(counts: Map<string, number>, pageHostname: string, db
   return trackers;
 }
 
-async function removeSiteData(url: URL, tabId: number, test: boolean, storeId?: string) {
-  if (bAPI.runtime.getURL?.('').startsWith('moz-extension:')) {
-    storeId ??= await cookieStoreFor(tabId);
-    if (!storeId) throw new Error('No cookie store for the selected tab');
-    const options = { hostnames: [url.host], cookieStoreId: storeId };
-    await bAPI.browsingData.remove(options as chrome.browsingData.RemovalOptions, {
-      localStorage: true, indexedDB: true, ...(test && { cookies: true })
-    });
-    return test ? CLEANUP_WARNING : undefined;
-  }
-  await bAPI.browsingData.remove({ origins: [url.origin] }, {
+function isFirefox() {
+  return bAPI.runtime.getURL?.('').startsWith('moz-extension:');
+}
+
+async function removeSiteData(origin: string, test: boolean) {
+  if (isFirefox()) return;
+  await bAPI.browsingData.remove({ origins: [origin] }, {
     localStorage: true, indexedDB: true, cacheStorage: true, serviceWorkers: true, cache: true,
     ...(test && { cookies: true })
   });
 }
 
-async function clearAll(tabId: number, origin: string): Promise<ClearAllResponse> {
-  const tab = await bAPI.tabs.get(tabId);
-  if (!tab.url || !/^https?:/i.test(tab.url) || new URL(tab.url).origin !== origin) {
-    return { ok: false, cookiesCleared: 0, storageCleared: false };
-  }
-
-  const url = new URL(tab.url);
-
+async function removeSiteCookies(tabId: number, url: URL) {
   let cookiesCleared = 0;
-  let storageCleared = false;
   try {
     const storeId = await cookieStoreFor(tabId);
     if (storeId === undefined) throw new Error('No cookie store for the selected tab');
     const hostCookies = await bAPI.cookies.getAll({ storeId, domain: url.hostname });
-    const pageCookies = await bAPI.cookies.getAll({ storeId, url: tab.url });
-    const partitioned = await bAPI.cookies.getAll({ storeId, partitionKey: { topLevelSite: origin } });
+    const pageCookies = await bAPI.cookies.getAll({ storeId, url: url.href });
+    const partitioned = await bAPI.cookies.getAll({ storeId, partitionKey: { topLevelSite: url.origin } });
     const cookies = [
       ...hostCookies.filter(c => !c.partitionKey && c.domain.replace(/^\./, '') === url.hostname),
       ...pageCookies.filter(c => !c.partitionKey && !c.hostOnly && url.hostname.endsWith('.' + c.domain.replace(/^\./, ''))),
@@ -289,18 +277,32 @@ async function clearAll(tabId: number, origin: string): Promise<ClearAllResponse
     for (const c of cookies) {
       const host = c.partitionKey ? c.domain.replace(/^\./, '') : url.hostname;
       const result = await bAPI.cookies.remove({
-        url: `${c.secure ? 'https' : 'http'}://${host}${c.path}`, name: c.name, storeId, partitionKey: c.partitionKey
+        url: `${c.secure ? 'https' : 'http'}://${host}${c.path}`, name: c.name, storeId, partitionKey: c.partitionKey ?? undefined
       });
       if (!result) throw new Error('Cookie removal failed');
       cookiesCleared++;
     }
+    return { ok: true, cookiesCleared };
+  } catch (e) {
+    console.warn('ConsentTheater: site cleanup incomplete', e);
+    return { ok: false, cookiesCleared };
+  }
+}
+
+async function clearAll(tabId: number, origin: string): Promise<ClearAllResponse> {
+  const tab = await bAPI.tabs.get(tabId);
+  if (!tab.url || !/^https?:/i.test(tab.url) || new URL(tab.url).origin !== origin) {
+    return { ok: false, cookiesCleared: 0, storageCleared: false };
+  }
+
+  const { ok, cookiesCleared } = await removeSiteCookies(tabId, new URL(tab.url));
+  let storageCleared = false;
+  if (ok) {
     const [browserData, frame] = await Promise.allSettled([
-      removeSiteData(url, tabId, false, storeId),
+      removeSiteData(origin, false),
       bAPI.tabs.sendMessage(tabId, { type: 'clearAllStorage', origin }, { frameId: 0 })
     ]);
     storageCleared = browserData.status === 'fulfilled' && frame.status === 'fulfilled' && frame.value?.ok === true;
-  } catch (e) {
-    console.warn('ConsentTheater: site cleanup incomplete', e);
   }
   pushToSidebar({ type: 'cookiesChanged', tabId });
   return { ok: storageCleared, cookiesCleared, storageCleared };
@@ -665,11 +667,15 @@ async function startTest(tabId: number, origin: string): Promise<TestResponse> {
 
   await setBadge(tabId, '...', '#6b7280');
 
+  const firefox = isFirefox();
   try {
-    state.cleanupWarning = await removeSiteData(url, tabId, true);
+    if (firefox) {
+      state.cleanupWarning = CLEANUP_WARNING;
+      await removeSiteCookies(tabId, url);
+    } else await removeSiteData(origin, true);
   } catch { state.cleanupWarning = CLEANUP_WARNING; }
   try {
-    const reply = await bAPI.tabs.sendMessage(tabId, { type: 'clearSessionStorage', origin: url.origin }, { frameId: 0 });
+    const reply = await bAPI.tabs.sendMessage(tabId, { type: firefox ? 'clearAllStorage' : 'clearSessionStorage', origin }, { frameId: 0 });
     if (reply?.ok !== true) state.cleanupWarning = CLEANUP_WARNING;
   } catch { state.cleanupWarning = CLEANUP_WARNING; }
 
